@@ -315,7 +315,6 @@ enum L10n {
         "Launch at Login": "登录时启动",
         "Approval needed in System Settings": "需在“系统设置”中批准",
         "Check for Updates…": "检查更新…",
-        "Star on GitHub": "在 GitHub 上点星",
 
         // Launch at Login Errors
         "Launch at Login could not be enabled.": "无法启用“登录时启动”。",

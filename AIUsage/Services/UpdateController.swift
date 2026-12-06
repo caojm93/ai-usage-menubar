@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import Observation
 #if canImport(Sparkle)
 import Sparkle
@@ -25,6 +25,8 @@ final class UpdateController: NSObject, SPUUpdaterDelegate {
             updaterController.updater.checkForUpdateInformation()
         }
     }
+
+    var isSupported: Bool { true }
 
     var isUpdateAvailable: Bool {
         availableVersion != nil
@@ -67,14 +69,12 @@ final class UpdateController: NSObject {
         super.init()
     }
 
+    var isSupported: Bool { false }
+
     var isUpdateAvailable: Bool {
         availableVersion != nil
     }
 
-    func checkForUpdates() {
-        NSWorkspace.shared.open(
-            AppLinks.repository.appendingPathComponent("releases")
-        )
-    }
+    func checkForUpdates() {}
 }
 #endif

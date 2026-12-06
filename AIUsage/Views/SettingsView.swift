@@ -249,17 +249,17 @@ struct SettingsView: View {
 
     private var footer: some View {
         HStack(spacing: 12) {
-            Button(L10n.tr("Check for Updates…")) {
-                updateController.checkForUpdates()
-            }
-            .disabled(updateController.isChecking)
+            if updateController.isSupported {
+                Button(L10n.tr("Check for Updates…")) {
+                    updateController.checkForUpdates()
+                }
+                .disabled(updateController.isChecking)
 
-            if updateController.isChecking {
-                ProgressView()
-                    .controlSize(.small)
+                if updateController.isChecking {
+                    ProgressView()
+                        .controlSize(.small)
+                }
             }
-
-            Link(L10n.tr("Star on GitHub"), destination: AppLinks.repository)
 
             Spacer()
 
