@@ -17,6 +17,8 @@ struct AIUsageApp: App {
 final class AIUsageAppDelegate: NSObject, NSApplicationDelegate {
     let services: AppServices
     private var menuBarController: MenuBarController?
+    private var settingsMenuItem: NSMenuItem?
+    private var quitMenuItem: NSMenuItem?
 
     override init() {
         services = AppServices(
@@ -43,6 +45,12 @@ final class AIUsageAppDelegate: NSObject, NSApplicationDelegate {
         menuBarController.start()
         self.menuBarController = menuBarController
         installMainMenu()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(updateMainMenuTitles(_:)),
+            name: L10n.languageDidChangeNotification,
+            object: nil
+        )
 
         Task {
             await services.store.refresh()
@@ -57,6 +65,11 @@ final class AIUsageAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        NotificationCenter.default.removeObserver(
+            self,
+            name: L10n.languageDidChangeNotification,
+            object: nil
+        )
         menuBarController?.stop()
         menuBarController = nil
     }
@@ -66,26 +79,35 @@ final class AIUsageAppDelegate: NSObject, NSApplicationDelegate {
         menuBarController?.showSettings()
     }
 
+    @objc
+    private func updateMainMenuTitles(_ notification: Notification) {
+        settingsMenuItem?.title = L10n.tr("Settings…")
+        quitMenuItem?.title = L10n.tr("Quit AI Usage")
+    }
+
     private func installMainMenu() {
         let mainMenu = NSMenu()
         let appMenuItem = NSMenuItem()
         let appMenu = NSMenu(title: "AI Usage")
 
         let settingsItem = NSMenuItem(
-            title: "Settings…",
+            title: L10n.tr("Settings…"),
             action: #selector(openSettings(_:)),
             keyEquivalent: ","
         )
         settingsItem.target = self
         appMenu.addItem(settingsItem)
+        settingsMenuItem = settingsItem
+
         appMenu.addItem(.separator())
         let quitItem = NSMenuItem(
-            title: "Quit AI Usage",
+            title: L10n.tr("Quit AI Usage"),
             action: #selector(NSApplication.terminate(_:)),
             keyEquivalent: "q"
         )
         quitItem.target = NSApplication.shared
         appMenu.addItem(quitItem)
+        quitMenuItem = quitItem
 
         appMenuItem.submenu = appMenu
         mainMenu.addItem(appMenuItem)

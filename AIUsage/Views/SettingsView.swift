@@ -35,26 +35,44 @@ struct SettingsView: View {
     private var header: some View {
         HStack(spacing: 12) {
             Button(action: showDashboard) {
-                Label("Usage", systemImage: "chevron.left")
+                Label(L10n.tr("Usage"), systemImage: "chevron.left")
             }
             .buttonStyle(.glass)
             .controlSize(.small)
-            .help("Back to usage")
-            .accessibilityHint("Shows the usage dashboard")
+            .help(L10n.tr("Back to usage"))
+            .accessibilityHint(L10n.tr("Shows the usage dashboard"))
 
-            Text("Settings")
+            Text(L10n.tr("Settings"))
                 .font(.title3.weight(.semibold))
 
             Spacer()
+
+            HStack(spacing: 5) {
+                Image(systemName: "globe")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Picker(L10n.tr("Language"), selection: $preferences.language) {
+                    ForEach(AppLanguage.allCases) { language in
+                        Text(language.menuTitle)
+                            .tag(language)
+                    }
+                }
+                .labelsHidden()
+                .controlSize(.small)
+                .fixedSize()
+            }
+            .help(L10n.tr("Language"))
         }
     }
 
     private var providersSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             sectionHeader(
-                title: "Providers",
+                title: L10n.tr("Providers"),
                 systemImage: "switch.2",
-                detail: "Choose what to track and what appears in the menu bar."
+                detail: L10n.tr(
+                    "Choose what to track and what appears in the menu bar."
+                )
             )
 
             providerRows
@@ -155,7 +173,7 @@ struct SettingsView: View {
 
     private var generalSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("General")
+            Text(L10n.tr("General"))
                 .font(.headline)
 
             Grid(
@@ -164,10 +182,13 @@ struct SettingsView: View {
                 verticalSpacing: 11
             ) {
                 GridRow {
-                    Text("Numbers")
+                    Text(L10n.tr("Numbers"))
                         .foregroundStyle(.secondary)
 
-                    Picker("Numbers", selection: $preferences.usageDisplayMode) {
+                    Picker(
+                        L10n.tr("Numbers"),
+                        selection: $preferences.usageDisplayMode
+                    ) {
                         ForEach(UsageDisplayMode.allCases) { mode in
                             Text(mode.title)
                                 .tag(mode)
@@ -179,10 +200,13 @@ struct SettingsView: View {
                 }
 
                 GridRow {
-                    Text("Refresh")
+                    Text(L10n.tr("Refresh"))
                         .foregroundStyle(.secondary)
 
-                    Picker("Refresh", selection: $preferences.refreshInterval) {
+                    Picker(
+                        L10n.tr("Refresh"),
+                        selection: $preferences.refreshInterval
+                    ) {
                         ForEach(RefreshIntervalOption.allCases) { option in
                             Text(option.title)
                                 .tag(option)
@@ -193,12 +217,12 @@ struct SettingsView: View {
                 }
 
                 GridRow(alignment: .top) {
-                    Text("Startup")
+                    Text(L10n.tr("Startup"))
                         .foregroundStyle(.secondary)
 
                     VStack(alignment: .leading, spacing: 4) {
                         Toggle(
-                            "Launch at Login",
+                            L10n.tr("Launch at Login"),
                             isOn: Binding(
                                 get: { launchAtLogin.isEnabled },
                                 set: { launchAtLogin.setEnabled($0) }
@@ -208,7 +232,7 @@ struct SettingsView: View {
                         .controlSize(.small)
 
                         if launchAtLogin.requiresApproval {
-                            Text("Approval needed in System Settings")
+                            Text(L10n.tr("Approval needed in System Settings"))
                                 .font(.caption)
                                 .foregroundStyle(.orange)
                         } else if let error = launchAtLogin.errorMessage {
@@ -225,7 +249,7 @@ struct SettingsView: View {
 
     private var footer: some View {
         HStack(spacing: 12) {
-            Button("Check for Updates…") {
+            Button(L10n.tr("Check for Updates…")) {
                 updateController.checkForUpdates()
             }
             .disabled(updateController.isChecking)
@@ -235,11 +259,11 @@ struct SettingsView: View {
                     .controlSize(.small)
             }
 
-            Link("Star on GitHub", destination: AppLinks.repository)
+            Link(L10n.tr("Star on GitHub"), destination: AppLinks.repository)
 
             Spacer()
 
-            Button("Quit AI Usage") {
+            Button(L10n.tr("Quit AI Usage")) {
                 NSApplication.shared.terminate(nil)
             }
         }
@@ -266,11 +290,11 @@ struct SettingsView: View {
 private struct ProviderSettingsHeader: View {
     var body: some View {
         HStack(spacing: 10) {
-            Text("Provider")
+            Text(L10n.tr("Provider"))
                 .frame(width: 130, alignment: .leading)
-            Text("Track")
+            Text(L10n.tr("Track"))
                 .frame(width: 44)
-            Label("Menu Bar", systemImage: "menubar.rectangle")
+            Label(L10n.tr("Menu Bar"), systemImage: "menubar.rectangle")
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .font(.caption)
@@ -309,7 +333,7 @@ private struct ProviderSettingsRow: View {
                     if isTracking {
                         ProviderStatusView(state: state)
                     } else {
-                        Label("Off", systemImage: "pause.circle")
+                        Label(L10n.tr("Off"), systemImage: "pause.circle")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -318,7 +342,7 @@ private struct ProviderSettingsRow: View {
             .frame(width: 130, alignment: .leading)
 
             Toggle(
-                "Track \(descriptor.displayName)",
+                L10n.format("Track %@", descriptor.displayName),
                 isOn: Binding(
                     get: { isTracking },
                     set: { enabled in setTracking(enabled) }
@@ -328,11 +352,11 @@ private struct ProviderSettingsRow: View {
             .toggleStyle(.switch)
             .controlSize(.small)
             .frame(width: 44)
-            .accessibilityLabel("Track \(descriptor.displayName)")
+            .accessibilityLabel(L10n.format("Track %@", descriptor.displayName))
 
             HStack(spacing: 8) {
                 Toggle(
-                    "Show \(descriptor.displayName) in Menu Bar",
+                    L10n.format("Show %@ in Menu Bar", descriptor.displayName),
                     isOn: Binding(
                         get: { isVisible },
                         set: { enabled in setVisible(enabled) }
@@ -345,8 +369,14 @@ private struct ProviderSettingsRow: View {
                 .disabled(!isTracking || (!isVisible && !canEnableMenuBar))
                 .help(
                     isVisible
-                        ? "Hide \(descriptor.displayName) from the menu bar"
-                        : "Show \(descriptor.displayName) in the menu bar"
+                        ? L10n.format(
+                            "Hide %@ from the menu bar",
+                            descriptor.displayName
+                        )
+                        : L10n.format(
+                            "Show %@ in the menu bar",
+                            descriptor.displayName
+                        )
                 )
 
                 Divider()
@@ -386,10 +416,12 @@ private struct ProviderSettingsRow: View {
                 .onEnded { _ in dragEnded() }
             )
             .pointerStyle(isDragging ? .grabActive : .grabIdle)
-            .help("Drag to reorder \(descriptor.displayName)")
-            .accessibilityLabel("Reorder \(descriptor.displayName)")
-            .accessibilityAction(named: "Move Up") { move(-1) }
-            .accessibilityAction(named: "Move Down") { move(1) }
+            .help(L10n.format("Drag to reorder %@", descriptor.displayName))
+            .accessibilityLabel(
+                L10n.format("Reorder %@", descriptor.displayName)
+            )
+            .accessibilityAction(named: L10n.tr("Move Up")) { move(-1) }
+            .accessibilityAction(named: L10n.tr("Move Down")) { move(1) }
     }
 
     @ViewBuilder
@@ -435,24 +467,26 @@ private struct ProviderSettingsRow: View {
 
     private var emptyMetricsMessage: String {
         if state?.isToolInstalled == false {
-            return "Not installed"
+            return L10n.tr("Not installed")
         }
         if state?.isRefreshing == true {
-            return "Loading available metrics…"
+            return L10n.tr("Loading available metrics…")
         }
         if state?.failure?.kind == .authentication {
-            return "Log in to choose metrics"
+            return L10n.tr("Log in to choose metrics")
         }
-        return "No usage metrics returned"
+        return L10n.tr("No usage metrics returned")
     }
 
     private func enabledMetricHelp(
         _ metric: MenuBarMetricID,
         isSelected: Bool
     ) -> String {
-        isSelected
-            ? "Hide \(metric.title) for \(descriptor.displayName)"
-            : "Show \(metric.title) for \(descriptor.displayName)"
+        L10n.metricToggleHelp(
+            metric: metric.title,
+            provider: descriptor.displayName,
+            isSelected: isSelected
+        )
     }
 }
 
@@ -568,14 +602,14 @@ private struct ProviderStatusPresentation {
 
     init(state: ProviderState?) {
         guard let state else {
-            text = "Checking…"
+            text = L10n.tr("Checking…")
             systemImage = "clock"
             color = .secondary
             return
         }
 
         if state.isToolInstalled == false {
-            text = "Not installed"
+            text = L10n.tr("Not installed")
             systemImage = "minus.circle"
             color = .secondary
             return
@@ -584,17 +618,17 @@ private struct ProviderStatusPresentation {
         if let failure = state.failure {
             switch failure.kind {
             case .authentication:
-                text = "Not logged in"
+                text = L10n.tr("Not logged in")
                 systemImage = "person.crop.circle.badge.exclamationmark"
                 color = .orange
             case .rateLimited:
-                text = "Rate limited"
+                text = L10n.tr("Rate limited")
                 systemImage = "hourglass"
                 color = .orange
             case .transient, .invalidResponse, .storage:
                 text = state.snapshot == nil
-                    ? "Temporarily unavailable"
-                    : "Showing last update"
+                    ? L10n.tr("Temporarily unavailable")
+                    : L10n.tr("Showing last update")
                 systemImage = "exclamationmark.triangle"
                 color = .orange
             }
@@ -602,11 +636,13 @@ private struct ProviderStatusPresentation {
         }
 
         if state.snapshot != nil {
-            text = "Connected"
+            text = L10n.tr("Connected")
             systemImage = "checkmark.circle.fill"
             color = .green
         } else {
-            text = state.isRefreshing ? "Checking…" : "Waiting for usage"
+            text = state.isRefreshing
+                ? L10n.tr("Checking…")
+                : L10n.tr("Waiting for usage")
             systemImage = "clock"
             color = .secondary
         }

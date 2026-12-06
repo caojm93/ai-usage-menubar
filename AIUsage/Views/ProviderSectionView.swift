@@ -37,7 +37,7 @@ struct ProviderSectionView: View {
                 }
             } else if state.isRefreshing {
                 ProviderStatusRow(
-                    message: "Checking local login…",
+                    message: L10n.tr("Checking local login…"),
                     showsProgress: true
                 )
             } else if let failure = state.failure {
@@ -46,19 +46,22 @@ struct ProviderSectionView: View {
                     .padding(.bottom, 14)
             } else {
                 ProviderStatusRow(
-                    message: "No quota data yet.",
+                    message: L10n.tr("No quota data yet."),
                     systemImage: "chart.bar.xaxis"
                 )
             }
 
             if state.isStale, let failure = state.failure {
-                Label(failure.message, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption2)
-                    .foregroundStyle(UsagePalette.warning)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .help(failure.message)
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 12)
+                Label(
+                    failure.localizedMessage,
+                    systemImage: "exclamationmark.triangle.fill"
+                )
+                .font(.caption2)
+                .foregroundStyle(UsagePalette.warning)
+                .fixedSize(horizontal: false, vertical: true)
+                .help(failure.localizedMessage)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 12)
             }
         }
         .glassEffect(.regular, in: .rect(cornerRadius: 18))
@@ -76,14 +79,15 @@ struct ProviderSectionView: View {
             Spacer(minLength: 8)
 
             if let plan = state.snapshot?.planName {
-                Text(plan)
+                let displayPlan = L10n.localizePlanName(plan)
+                Text(displayPlan)
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
                     .glassEffect(.clear, in: .capsule)
-                    .accessibilityLabel("Plan \(plan)")
+                    .accessibilityLabel(L10n.format("Plan %@", displayPlan))
             }
         }
         .padding(.horizontal, 14)
@@ -100,19 +104,17 @@ struct BillingUsagePresentation: Equatable {
     init(
         usage: BillingUsage,
         displayMode: UsageDisplayMode,
-        locale: Locale = .current
+        locale: Locale = L10n.effectiveLanguage.resolvedLocale
     ) {
+        let isChinese = L10n.isChinese
         switch usage {
         case let .boundedSpend(usedAmount, limitAmount, currencyCode):
             let displayedAmount: Double
-            let suffix: String
             switch displayMode {
             case .used:
                 displayedAmount = usedAmount
-                suffix = "spent"
             case .remaining:
                 displayedAmount = max(limitAmount - usedAmount, 0)
-                suffix = "left"
             }
             let displayed = Self.currency(
                 displayedAmount,
@@ -124,9 +126,16 @@ struct BillingUsagePresentation: Equatable {
                 code: currencyCode,
                 locale: locale
             )
-            title = "Extra usage"
-            valueText = "\(displayed) / \(limit) \(suffix)"
-            accessibilityValue = "\(displayed) \(suffix), \(limit) monthly limit"
+            title = L10n.tr("Extra usage")
+            if isChinese {
+                let prefix = displayMode == .used ? "已消费" : "剩余"
+                valueText = "\(prefix) \(displayed) / \(limit)"
+                accessibilityValue = "\(prefix) \(displayed)，每月限额 \(limit)"
+            } else {
+                let suffix = displayMode == .used ? "spent" : "left"
+                valueText = "\(displayed) / \(limit) \(suffix)"
+                accessibilityValue = "\(displayed) \(suffix), \(limit) monthly limit"
+            }
 
         case let .unboundedSpend(usedAmount, currencyCode):
             let used = Self.currency(
@@ -134,9 +143,14 @@ struct BillingUsagePresentation: Equatable {
                 code: currencyCode,
                 locale: locale
             )
-            title = "Extra usage"
-            valueText = "\(used) spent"
-            accessibilityValue = "\(used) spent, no monthly limit"
+            title = L10n.tr("Extra usage")
+            if isChinese {
+                valueText = "已消费 \(used)"
+                accessibilityValue = "已消费 \(used)，无每月限额"
+            } else {
+                valueText = "\(used) spent"
+                accessibilityValue = "\(used) spent, no monthly limit"
+            }
 
         case let .flexCreditBalance(remainingCredits, usdValue):
             let value = Self.currency(
@@ -145,10 +159,15 @@ struct BillingUsagePresentation: Equatable {
                 locale: locale
             )
             let credits = Self.integer(remainingCredits, locale: locale)
-            title = "Credits"
-            valueText = "\(value) · \(credits) credits left"
-            accessibilityValue =
-                "\(credits) Codex credits remaining, worth \(value)"
+            title = L10n.tr("Credits")
+            if isChinese {
+                valueText = "\(value) · 剩余 \(credits) 积分"
+                accessibilityValue = "剩余 \(credits) Codex 积分，价值 \(value)"
+            } else {
+                valueText = "\(value) · \(credits) credits left"
+                accessibilityValue =
+                    "\(credits) Codex credits remaining, worth \(value)"
+            }
         }
     }
 
@@ -176,13 +195,15 @@ struct BillingUsagePresentation: Equatable {
 }
 
 private struct BillingUsageRow: View {
+    @Environment(\.locale) private var locale
     let usage: BillingUsage
     let displayMode: UsageDisplayMode
 
     var body: some View {
         let presentation = BillingUsagePresentation(
             usage: usage,
-            displayMode: displayMode
+            displayMode: displayMode,
+            locale: locale
         )
 
         HStack(spacing: 7) {
@@ -247,8 +268,14 @@ struct QuotaTimingPresentation: Equatable {
             accessibilityText = nil
             return
         }
-        let resetText = CompactCountdown.text(until: reset, from: now)
-            .map { "Reset \($0)" } ?? "Resetting"
+        let isChinese = L10n.isChinese
+        let resetCountdown = CompactCountdown.text(until: reset, from: now)
+        let resetText: String
+        if isChinese {
+            resetText = resetCountdown.map { "\($0)后重置" } ?? L10n.tr("Resetting")
+        } else {
+            resetText = resetCountdown.map { "Reset \($0)" } ?? "Resetting"
+        }
         // Once the reset has passed, the reading predates it: no forecast.
         guard now < reset,
               let exhaustion = window.projectedExhaustion(measuredAt: measuredAt) else {
@@ -260,14 +287,23 @@ struct QuotaTimingPresentation: Equatable {
         }
         let countdown = CompactCountdown.text(until: exhaustion, from: now)
         isAtRisk = true
-        // "Out" reads the same whether the tile shows what is used or what
-        // is left, and is short enough to keep the reset beside it.
-        let forecastText = "Out \(countdown ?? "soon")"
-        let spokenForecast = countdown.map { "runs out in \($0)" }
-            ?? "runs out soon"
-        compactText = forecastText
-        text = "\(forecastText) · \(resetText)"
-        accessibilityText = "\(spokenForecast) at this pace, \(resetText)"
+        if isChinese {
+            let forecastText = countdown.map { "预计\($0)耗尽" } ?? "即将耗尽"
+            let spokenForecast = countdown.map { "按当前速度将在 \($0) 后耗尽" }
+                ?? "按当前速度即将耗尽"
+            compactText = forecastText
+            text = "\(forecastText) · \(resetText)"
+            accessibilityText = "\(spokenForecast)，\(resetText)"
+        } else {
+            // "Out" reads the same whether the tile shows what is used or what
+            // is left, and is short enough to keep the reset beside it.
+            let forecastText = "Out \(countdown ?? "soon")"
+            let spokenForecast = countdown.map { "runs out in \($0)" }
+                ?? "runs out soon"
+            compactText = forecastText
+            text = "\(forecastText) · \(resetText)"
+            accessibilityText = "\(spokenForecast) at this pace, \(resetText)"
+        }
     }
 }
 
@@ -283,15 +319,20 @@ struct ResetsPresentation: Equatable {
     init(
         resets: UsageResets,
         now: Date,
-        locale: Locale = .current,
+        locale: Locale = L10n.effectiveLanguage.resolvedLocale,
         timeZone: TimeZone = .current
     ) {
+        let isChinese = L10n.isChinese
         let active = resets.active(at: now)
-        valueText = "\(active.availableCount) available"
+        valueText = isChinese
+            ? "\(active.availableCount) 次可用"
+            : "\(active.availableCount) available"
 
         if let next = active.nextExpiration,
            let countdown = CompactCountdown.text(until: next, from: now) {
-            expiryText = "next expires in \(countdown)"
+            expiryText = isChinese
+                ? "下次将于 \(countdown) 后过期"
+                : "next expires in \(countdown)"
             isExpiringSoon = next.timeIntervalSince(now) <= Self.expiringSoonInterval
         } else {
             expiryText = nil
@@ -301,29 +342,40 @@ struct ResetsPresentation: Equatable {
         var style = Date.FormatStyle(date: .abbreviated, time: .shortened)
         style.locale = locale
         style.timeZone = timeZone
-        var details = active.expirations.map { "Expires \($0.formatted(style))" }
+        var details = active.expirations.map { date in
+            isChinese
+                ? "过期时间：\(date.formatted(style))"
+                : "Expires \(date.formatted(style))"
+        }
         let unknown = active.availableCount - active.expirations.count
         if unknown > 0 {
-            details.append(
-                unknown == 1
-                    ? "1 reset without a known expiration"
-                    : "\(unknown) resets without a known expiration"
-            )
+            if isChinese {
+                details.append("另有 \(unknown) 次重置未提供过期时间")
+            } else {
+                details.append(
+                    unknown == 1
+                        ? "1 reset without a known expiration"
+                        : "\(unknown) resets without a known expiration"
+                )
+            }
         }
-        helpText = (["Banked usage-limit resets. Redeem them in the provider's app."]
+        helpText = ([L10n.tr("Banked usage-limit resets. Redeem them in the provider's app.")]
             + details).joined(separator: "\n")
-        accessibilityValue = ([valueText] + details).joined(separator: ", ")
+        let separator = isChinese ? "，" : ", "
+        accessibilityValue = ([valueText] + details).joined(separator: separator)
     }
 }
 
 private struct ResetsRow: View {
+    @Environment(\.locale) private var locale
     let resets: UsageResets
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
             let presentation = ResetsPresentation(
                 resets: resets,
-                now: context.date
+                now: context.date,
+                locale: locale
             )
 
             HStack(spacing: 7) {
@@ -332,7 +384,7 @@ private struct ResetsRow: View {
                     .foregroundStyle(.tertiary)
                     .frame(width: 14, height: 14)
 
-                Text("Resets")
+                Text(L10n.tr("Resets"))
                     .foregroundStyle(.secondary)
 
                 Spacer(minLength: 8)
@@ -362,7 +414,7 @@ private struct ResetsRow: View {
             .contentShape(Rectangle())
             .help(presentation.helpText)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Usage limit resets")
+            .accessibilityLabel(L10n.tr("Usage limit resets"))
             .accessibilityValue(presentation.accessibilityValue)
         }
     }
@@ -510,11 +562,16 @@ private struct QuotaTile: View {
     }
 
     private func accessibilityValue(_ timing: QuotaTimingPresentation) -> String {
-        let usage = "\(percentText) \(displayMode.valueSuffix)"
+        let isChinese = L10n.isChinese
+        let usage = isChinese
+            ? "\(displayMode.valueSuffix) \(percentText)"
+            : "\(percentText) \(displayMode.valueSuffix)"
         guard let timingText = timing.accessibilityText else {
             return usage
         }
-        return "\(usage), \(timingText)"
+        return isChinese
+            ? "\(usage)，\(timingText)"
+            : "\(usage), \(timingText)"
     }
 }
 
@@ -557,13 +614,13 @@ private struct FailureRow: View {
                 .frame(width: 14, height: 14)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(failure.message)
+                Text(failure.localizedMessage)
                     .foregroundStyle(failureTint)
                     .fixedSize(horizontal: false, vertical: true)
 
                 if let retryAt = failure.retryAt {
                     HStack(spacing: 3) {
-                        Text("Retry")
+                        Text(L10n.tr("Retry"))
                         Text(retryAt, style: .relative)
                     }
                     .foregroundStyle(.tertiary)

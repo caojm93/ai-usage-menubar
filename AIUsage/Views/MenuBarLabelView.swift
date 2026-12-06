@@ -9,48 +9,84 @@ struct MenuBarPresentation: Equatable, Sendable {
     init(reading: MenuBarReading) {
         let provider = reading.provider.displayName
         let subject = "\(provider) \(reading.metric.title)"
+        let isChinese = L10n.isChinese
         let label: String
         switch reading.value {
         case .percentage(let percent):
-            valueText = "\(Int(percent.rounded()))%"
-            let value =
-                "\(Int(percent.rounded())) percent \(reading.displayMode.valueSuffix)"
-            label = reading.isStale
-                ? "\(subject) \(value), stale"
-                : "\(subject) \(value)"
+            let rounded = Int(percent.rounded())
+            valueText = "\(rounded)%"
+            if isChinese {
+                let value = "\(reading.displayMode.valueSuffix) \(rounded)%"
+                label = reading.isStale
+                    ? "\(subject) \(value)，数据未更新"
+                    : "\(subject) \(value)"
+            } else {
+                let value =
+                    "\(rounded) percent \(reading.displayMode.valueSuffix)"
+                label = reading.isStale
+                    ? "\(subject) \(value), stale"
+                    : "\(subject) \(value)"
+            }
         case let .money(amount, currencyCode):
             let formatted = Self.currency(amount, code: currencyCode)
             valueText = formatted
-            let qualifier = reading.displayMode == .used ? "spent" : "left"
-            label = reading.isStale
-                ? "\(subject) \(formatted) \(qualifier), stale"
-                : "\(subject) \(formatted) \(qualifier)"
+            if isChinese {
+                let qualifier = reading.displayMode == .used ? "已消费" : "剩余"
+                label = reading.isStale
+                    ? "\(subject) \(qualifier) \(formatted)，数据未更新"
+                    : "\(subject) \(qualifier) \(formatted)"
+            } else {
+                let qualifier = reading.displayMode == .used ? "spent" : "left"
+                label = reading.isStale
+                    ? "\(subject) \(formatted) \(qualifier), stale"
+                    : "\(subject) \(formatted) \(qualifier)"
+            }
         case let .credits(remaining, usdValue):
             let formatted = Self.currency(usdValue, code: "USD")
             valueText = formatted
-            let detail = "\(remaining) credits left, worth \(formatted)"
-            label = reading.isStale
-                ? "\(subject) \(detail), stale"
-                : "\(subject) \(detail)"
+            if isChinese {
+                let detail = "剩余 \(remaining) 积分，价值 \(formatted)"
+                label = reading.isStale
+                    ? "\(subject) \(detail)，数据未更新"
+                    : "\(subject) \(detail)"
+            } else {
+                let detail = "\(remaining) credits left, worth \(formatted)"
+                label = reading.isStale
+                    ? "\(subject) \(detail), stale"
+                    : "\(subject) \(detail)"
+            }
         case let .resets(available):
             valueText = "↻\(available)"
-            let detail = available == 1
-                ? "1 usage limit reset available"
-                : "\(available) usage limit resets available"
-            label = reading.isStale
-                ? "\(provider) \(detail), stale"
-                : "\(provider) \(detail)"
+            if isChinese {
+                let detail = "\(available) 次额度重置可用"
+                label = reading.isStale
+                    ? "\(provider) \(detail)，数据未更新"
+                    : "\(provider) \(detail)"
+            } else {
+                let detail = available == 1
+                    ? "1 usage limit reset available"
+                    : "\(available) usage limit resets available"
+                label = reading.isStale
+                    ? "\(provider) \(detail), stale"
+                    : "\(provider) \(detail)"
+            }
         }
-        accessibilityLabel = reading.isAtRisk
-            ? "\(label), runs out before reset at this pace"
-            : label
+        if isChinese {
+            accessibilityLabel = reading.isAtRisk
+                ? "\(label)，按当前速度将在重置前耗尽"
+                : label
+        } else {
+            accessibilityLabel = reading.isAtRisk
+                ? "\(label), runs out before reset at this pace"
+                : label
+        }
         showsRiskIndicator = reading.isAtRisk
         showsStaleIndicator = reading.isStale
     }
 
     private static func currency(_ amount: Double, code: String) -> String {
         let formatter = NumberFormatter()
-        formatter.locale = .current
+        formatter.locale = L10n.effectiveLanguage.resolvedLocale
         formatter.numberStyle = .currency
         formatter.currencyCode = code
         formatter.minimumFractionDigits = 0
@@ -66,9 +102,10 @@ struct MenuBarReadingsPresentation: Equatable, Sendable {
 
     init(readings: [MenuBarReading]) {
         items = readings.map(MenuBarPresentation.init(reading:))
+        let separator = L10n.isChinese ? "；" : ", "
         accessibilityLabel = items.isEmpty
-            ? "AI usage"
-            : items.map(\.accessibilityLabel).joined(separator: ", ")
+            ? L10n.tr("AI usage")
+            : items.map(\.accessibilityLabel).joined(separator: separator)
     }
 
     init(groups: [MenuBarProviderReadings]) {
@@ -76,18 +113,22 @@ struct MenuBarReadingsPresentation: Equatable, Sendable {
             .flatMap(\.readings)
             .map(MenuBarPresentation.init(reading:))
         guard !groups.isEmpty else {
-            accessibilityLabel = "AI usage"
+            accessibilityLabel = L10n.tr("AI usage")
             return
         }
+        let isChinese = L10n.isChinese
+        let separator = isChinese ? "；" : ", "
         accessibilityLabel = groups.map { group in
             if group.readings.isEmpty {
-                return "\(group.provider.displayName), no usage data"
+                return isChinese
+                    ? "\(group.provider.displayName)，暂无用量数据"
+                    : "\(group.provider.displayName), no usage data"
             }
             return group.readings
                 .map(MenuBarPresentation.init(reading:))
                 .map(\.accessibilityLabel)
-                .joined(separator: ", ")
-        }.joined(separator: ", ")
+                .joined(separator: separator)
+        }.joined(separator: separator)
     }
 }
 

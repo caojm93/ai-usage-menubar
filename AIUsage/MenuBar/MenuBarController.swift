@@ -478,7 +478,8 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
 
         store.setTrackedProviders(preferences.trackedProviderIDs)
         let state = withObservationTracking {
-            (
+            _ = preferences.language
+            return (
                 groups: store.menuBarProviderReadings(
                     for: preferences.menuBarProviderConfigurations,
                     displayMode: preferences.usageDisplayMode
@@ -547,6 +548,7 @@ private struct DashboardRootView: View {
     let openSettings: @MainActor () -> Void
 
     var body: some View {
+        let language = preferences.language
         DashboardView(
             store: store,
             launchAtLogin: launchAtLogin,
@@ -558,6 +560,8 @@ private struct DashboardRootView: View {
             openSettings: openSettings,
             providerOrder: preferences.providerOrder
         )
+        .environment(\.locale, language.resolvedLocale)
+        .id(language)
     }
 }
 
@@ -569,6 +573,7 @@ private struct SettingsRootView: View {
     let showDashboard: @MainActor () -> Void
 
     var body: some View {
+        let language = preferences.language
         SettingsView(
             store: store,
             preferences: preferences,
@@ -576,5 +581,7 @@ private struct SettingsRootView: View {
             updateController: updateController,
             showDashboard: showDashboard
         )
+        .environment(\.locale, language.resolvedLocale)
+        .id(language)
     }
 }

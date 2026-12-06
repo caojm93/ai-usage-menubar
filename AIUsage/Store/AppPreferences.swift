@@ -72,6 +72,17 @@ final class AppPreferences {
         }
     }
 
+    var language: AppLanguage {
+        didSet {
+            defaults.set(language.rawValue, forKey: Key.language)
+            L10n.setPreferredLanguage(language)
+            NotificationCenter.default.post(
+                name: L10n.languageDidChangeNotification,
+                object: nil
+            )
+        }
+    }
+
     @ObservationIgnored
     private let defaults: UserDefaults
     @ObservationIgnored
@@ -211,6 +222,12 @@ final class AppPreferences {
             forKey: Key.refreshInterval,
             in: defaults
         ) ?? .fiveMinutes
+        language = Self.value(
+            AppLanguage.self,
+            forKey: Key.language,
+            in: defaults
+        ) ?? .system
+        L10n.setPreferredLanguage(language)
 
         if hasLegacyInstallation &&
             defaults.object(forKey: Key.hasCompletedInitialSetup) == nil {
@@ -552,5 +569,6 @@ final class AppPreferences {
         static let menuBarWindow = "menuBarWindow"
         static let usageDisplayMode = "usageDisplayMode"
         static let refreshInterval = "refreshInterval"
+        static let language = "appLanguage.v1"
     }
 }

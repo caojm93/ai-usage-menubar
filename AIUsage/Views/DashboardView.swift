@@ -47,13 +47,13 @@ struct DashboardView: View {
                 Group {
                     if let updated = store.lastSuccessfulRefreshAt {
                         HStack(spacing: 3) {
-                            Text("Updated")
+                            Text(L10n.tr("Updated"))
                             Text(updated, style: .relative)
                         }
                     } else if store.lastAttemptAt != nil {
-                        Text("Not updated")
+                        Text(L10n.tr("Not updated"))
                     } else {
-                        Text("Waiting to refresh")
+                        Text(L10n.tr("Waiting to refresh"))
                     }
                 }
             }
@@ -65,14 +65,14 @@ struct DashboardView: View {
 
             if let version = availableUpdateVersion {
                 Button(action: checkForUpdates) {
-                    Label("Update", systemImage: "arrow.down.circle.fill")
+                    Label(L10n.tr("Update"), systemImage: "arrow.down.circle.fill")
                         .foregroundStyle(.white)
                 }
                 .buttonStyle(.glassProminent)
                 .tint(UsagePalette.accent)
                 .controlSize(.small)
                 .disabled(isCheckingForUpdates)
-                .help("Update AI Usage to \(version)")
+                .help(L10n.format("Update AI Usage to %@", version))
             }
 
             HStack(spacing: 0) {
@@ -81,15 +81,15 @@ struct DashboardView: View {
                 } label: {
                     RefreshButtonLabel(isRefreshing: isRefreshing)
                 }
-                .help(isRefreshing ? "Refreshing usage" : "Refresh now")
+                .help(L10n.tr(isRefreshing ? "Refreshing usage" : "Refresh now"))
                 .disabled(isRefreshing)
 
                 Button(action: openSettings) {
                     SettingsButtonLabel()
                 }
-                .help("Settings")
-                .accessibilityLabel("Settings")
-                .accessibilityHint("Shows settings in the menu bar panel")
+                .help(L10n.tr("Settings"))
+                .accessibilityLabel(L10n.tr("Settings"))
+                .accessibilityHint(L10n.tr("Shows settings in the menu bar panel"))
             }
             .buttonStyle(.plain)
             .glassEffect(.regular, in: .capsule)
@@ -144,7 +144,7 @@ struct RefreshButtonLabel: View {
         .font(.system(size: Self.symbolSize, weight: .medium))
         .frame(width: Self.size, height: Self.size)
         .contentShape(Circle())
-        .accessibilityLabel(isRefreshing ? "Refreshing usage" : "Refresh now")
+        .accessibilityLabel(L10n.tr(isRefreshing ? "Refreshing usage" : "Refresh now"))
     }
 }
 
@@ -194,10 +194,10 @@ struct DashboardContentView: View {
 
     private var header: some View {
         HStack {
-            Text("AI Usage")
+            Text(L10n.tr("AI Usage"))
                 .font(.headline.weight(.semibold))
             Spacer()
-            Picker("Numbers", selection: $usageDisplayMode) {
+            Picker(L10n.tr("Numbers"), selection: $usageDisplayMode) {
                 ForEach(UsageDisplayMode.allCases) { mode in
                     Text(mode.title)
                         .tag(mode)
@@ -207,8 +207,10 @@ struct DashboardContentView: View {
             .labelsHidden()
             .controlSize(.small)
             .frame(width: 112)
-            .accessibilityLabel("Usage numbers")
-            .accessibilityHint("Choose whether percentages show usage left or used")
+            .accessibilityLabel(L10n.tr("Usage numbers"))
+            .accessibilityHint(
+                L10n.tr("Choose whether percentages show usage left or used")
+            )
         }
         .padding(.horizontal, 4)
         .frame(height: 28)

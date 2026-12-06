@@ -166,24 +166,24 @@ enum QuotaKind: String, Codable, Hashable, Sendable {
 
     var title: String {
         switch self {
-        case .session: "Session"
-        case .weekly: "Weekly"
-        case .daily: "Daily"
-        case .sonnet: "Sonnet"
-        case .fable: "Fable"
-        case .sparkSession: "Spark"
-        case .sparkWeekly: "Spark Weekly"
-        case .totalUsage: "Total Usage"
-        case .autoUsage: "Auto Usage"
-        case .apiUsage: "API Usage"
-        case .credits: "Credits"
-        case .chat: "Chat"
-        case .completions: "Completions"
-        case .claudePool: "Claude"
-        case .claudePoolWeekly: "Claude Weekly"
-        case .argonWeekly: "Argon Weekly"
-        case .webSearches: "Web Searches"
-        case .freeTrial: "Free Trial"
+        case .session: L10n.tr("Session")
+        case .weekly: L10n.tr("Weekly")
+        case .daily: L10n.tr("Daily")
+        case .sonnet: L10n.tr("Sonnet")
+        case .fable: L10n.tr("Fable")
+        case .sparkSession: L10n.tr("Spark")
+        case .sparkWeekly: L10n.tr("Spark Weekly")
+        case .totalUsage: L10n.tr("Total Usage")
+        case .autoUsage: L10n.tr("Auto Usage")
+        case .apiUsage: L10n.tr("API Usage")
+        case .credits: L10n.tr("Credits")
+        case .chat: L10n.tr("Chat")
+        case .completions: L10n.tr("Completions")
+        case .claudePool: L10n.tr("Claude")
+        case .claudePoolWeekly: L10n.tr("Claude Weekly")
+        case .argonWeekly: L10n.tr("Argon Weekly")
+        case .webSearches: L10n.tr("Web Searches")
+        case .freeTrial: L10n.tr("Free Trial")
         }
     }
 
@@ -237,26 +237,26 @@ enum MenuBarMetricID: String, CaseIterable, Codable, Identifiable, Sendable {
 
     var title: String {
         switch self {
-        case .session: "Session"
-        case .weekly: "Weekly"
-        case .daily: "Daily"
-        case .sonnet: "Sonnet"
-        case .fable: "Fable"
-        case .spark: "Spark"
-        case .sparkWeekly: "Spark Weekly"
-        case .totalUsage: "Total Usage"
-        case .autoUsage: "Auto Usage"
-        case .apiUsage: "API Usage"
-        case .chat: "Chat"
-        case .completions: "Completions"
-        case .claudePool: "Claude"
-        case .claudePoolWeekly: "Claude Weekly"
-        case .argonWeekly: "Argon Weekly"
-        case .webSearches: "Web Searches"
-        case .freeTrial: "Free Trial"
-        case .extraUsage: "Extra Usage"
-        case .credits: "Credits"
-        case .resets: "Resets"
+        case .session: L10n.tr("Session")
+        case .weekly: L10n.tr("Weekly")
+        case .daily: L10n.tr("Daily")
+        case .sonnet: L10n.tr("Sonnet")
+        case .fable: L10n.tr("Fable")
+        case .spark: L10n.tr("Spark")
+        case .sparkWeekly: L10n.tr("Spark Weekly")
+        case .totalUsage: L10n.tr("Total Usage")
+        case .autoUsage: L10n.tr("Auto Usage")
+        case .apiUsage: L10n.tr("API Usage")
+        case .chat: L10n.tr("Chat")
+        case .completions: L10n.tr("Completions")
+        case .claudePool: L10n.tr("Claude")
+        case .claudePoolWeekly: L10n.tr("Claude Weekly")
+        case .argonWeekly: L10n.tr("Argon Weekly")
+        case .webSearches: L10n.tr("Web Searches")
+        case .freeTrial: L10n.tr("Free Trial")
+        case .extraUsage: L10n.tr("Extra Usage")
+        case .credits: L10n.tr("Credits")
+        case .resets: L10n.tr("Resets")
         }
     }
 
@@ -608,7 +608,11 @@ struct ProviderFailure: LocalizedError, Equatable, Sendable {
         self.retryAt = retryAt
     }
 
-    var errorDescription: String? { message }
+    var localizedMessage: String {
+        L10n.localizeProviderMessage(message)
+    }
+
+    var errorDescription: String? { localizedMessage }
 
     var preservesLastGood: Bool {
         switch kind {
@@ -644,8 +648,8 @@ enum MenuBarSelection: String, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
-        case .automatic: "Auto — Highest usage"
-        case .all: "All providers"
+        case .automatic: L10n.tr("Auto — Highest usage")
+        case .all: L10n.tr("All providers")
         case .claude: "Claude Code"
         case .codex: "Codex"
         }
@@ -668,8 +672,8 @@ enum MenuBarWindow: String, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
-        case .session: "Session"
-        case .weekly: "Weekly"
+        case .session: L10n.tr("Session")
+        case .weekly: L10n.tr("Weekly")
         }
     }
 }
@@ -684,15 +688,15 @@ enum UsageDisplayMode: String, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
-        case .used: "Used"
-        case .remaining: "Left"
+        case .used: L10n.tr("Used")
+        case .remaining: L10n.tr("Left")
         }
     }
 
     var valueSuffix: String {
         switch self {
-        case .used: "used"
-        case .remaining: "left"
+        case .used: L10n.tr("used")
+        case .remaining: L10n.tr("left")
         }
     }
 
@@ -721,11 +725,11 @@ enum RefreshIntervalOption: String, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
-        case .oneMinute: "Every minute"
-        case .fiveMinutes: "Every 5 minutes"
-        case .fifteenMinutes: "Every 15 minutes"
-        case .thirtyMinutes: "Every 30 minutes"
-        case .oneHour: "Every hour"
+        case .oneMinute: L10n.tr("Every minute")
+        case .fiveMinutes: L10n.tr("Every 5 minutes")
+        case .fifteenMinutes: L10n.tr("Every 15 minutes")
+        case .thirtyMinutes: L10n.tr("Every 30 minutes")
+        case .oneHour: L10n.tr("Every hour")
         }
     }
 

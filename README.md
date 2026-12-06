@@ -15,6 +15,10 @@
 </p>
 
 <p align="center">
+  <b>English</b> · <a href="README.zh-CN.md">简体中文</a>
+</p>
+
+<p align="center">
   <a href="https://github.com/burakgon/ai-usage-menubar/releases/latest"><img src="https://img.shields.io/github/v/release/burakgon/ai-usage-menubar?label=release&color=0B7F86" alt="Latest release"></a>
   <a href="https://github.com/burakgon/ai-usage-menubar/releases"><img src="https://img.shields.io/github/downloads/burakgon/ai-usage-menubar/total?color=0B7F86" alt="Total downloads"></a>
   <img src="https://img.shields.io/badge/macOS-26%2B-0B7F86?logo=apple&logoColor=white" alt="Requires macOS 26 or later">
