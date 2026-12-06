@@ -15,6 +15,7 @@ if ! command -v xcodebuild >/dev/null 2>&1; then
 fi
 
 printf 'Building AI Usage…\n'
+rm -rf "$derived_data_directory/SourcePackages"
 xcodebuild \
     -quiet \
     -project "$repository_directory/AIUsage.xcodeproj" \

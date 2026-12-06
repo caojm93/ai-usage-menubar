@@ -1,4 +1,6 @@
+import AppKit
 import Observation
+#if canImport(Sparkle)
 import Sparkle
 
 @MainActor
@@ -53,3 +55,26 @@ final class UpdateController: NSObject, SPUUpdaterDelegate {
         isChecking = false
     }
 }
+#else
+@MainActor
+@Observable
+final class UpdateController: NSObject {
+    private(set) var availableVersion: String?
+    private(set) var isChecking = false
+
+    init(startingUpdater: Bool = true) {
+        _ = startingUpdater
+        super.init()
+    }
+
+    var isUpdateAvailable: Bool {
+        availableVersion != nil
+    }
+
+    func checkForUpdates() {
+        NSWorkspace.shared.open(
+            AppLinks.repository.appendingPathComponent("releases")
+        )
+    }
+}
+#endif
