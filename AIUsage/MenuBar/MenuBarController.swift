@@ -292,13 +292,85 @@ enum MenuBarPanelRoute: Equatable, Sendable {
 
 @MainActor
 @Observable
-private final class MenuBarPanelState {
-    var isPresented = false
-    var contentOpacity: Double = 1
+private final class MenuBarClockState {
+    var now = Date()
+}
+
+private final class KeyablePanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+/// Flipped container that keeps hosted views horizontally centered and pinned
+/// to the top edge without resizing them on intermediate animation frames.
+private final class PanelClipView: NSView {
+    override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 20
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layout() {
+        super.layout()
+        for subview in subviews {
+            var frame = subview.frame
+            frame.origin.x = round((bounds.width - frame.width) / 2)
+            frame.origin.y = 0
+            if subview.frame != frame {
+                subview.frame = frame
+            }
+        }
+    }
+}
+
+private final class PanelBorderView: NSView {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 20
+        layer?.cornerCurve = .continuous
+        layer?.borderWidth = 0.5
+        updateBorderColor()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateBorderColor()
+    }
+
+    private func updateBorderColor() {
+        let match = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])
+        let color = match == .darkAqua
+            ? NSColor.white.withAlphaComponent(0.18)
+            : NSColor.black.withAlphaComponent(0.10)
+        layer?.borderColor = color.cgColor
+    }
 }
 
 @MainActor
-final class MenuBarController: NSObject, NSPopoverDelegate {
+final class MenuBarController: NSObject {
+    private static let panelCornerRadius: CGFloat = 20
+    private static let screenMargin: CGFloat = 8
+    private static let menuBarGap: CGFloat = 6
+
     private let store: UsageStore
     private let preferences: AppPreferences
     private let launchAtLogin: LaunchAtLoginController
@@ -307,12 +379,27 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
     private let application: any ApplicationActivating
 
     private var statusItem: NSStatusItem?
-    private var popover: NSPopover?
-    private var hostingController: NSHostingController<MenuBarPanelRootView>?
-    private let panelState = MenuBarPanelState()
+    private var panel: KeyablePanel?
+    private var clipView: PanelClipView?
+    private var dashboardController: NSHostingController<DashboardHostView>?
+    private var settingsController: NSHostingController<SettingsHostView>?
+    private var cachedDashboardHeight: CGFloat = 0
+    private var cachedSettingsHeight: CGFloat = 0
+    private var dashboardHeightDirty = true
+    private var settingsHeightDirty = true
+    private let clockState = MenuBarClockState()
+
     private var panelRoute: MenuBarPanelRoute = .dashboard
+    private var anchorMidX: CGFloat?
+    private var anchorTopY: CGFloat?
+    private var anchorVisibleFrame: NSRect?
+    private var isTransitioning = false
     private var transitionGeneration = 0
-    private var fadeInTask: Task<Void, Never>?
+    private var clockTask: Task<Void, Never>?
+    private var prewarmTask: Task<Void, Never>?
+    private var idleMeasureTask: Task<Void, Never>?
+    private var globalMouseMonitor: Any?
+    private var localEventMonitor: Any?
     private var isStarted = false
     private var toggleGate = PanelToggleGate()
 
@@ -342,6 +429,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         if let button = item.button {
             button.target = self
             button.action = #selector(togglePanel(_:))
+            button.sendAction(on: [.leftMouseDown])
             button.imagePosition = .imageLeading
             button.imageScaling = .scaleProportionallyDown
             button.font = .monospacedDigitSystemFont(
@@ -352,13 +440,23 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
 
         trackMenuBarState()
         store.start()
+
+        prewarmTask = Task { @MainActor [weak self] in
+            await Task.yield()
+            guard let self, self.isStarted, !Task.isCancelled else { return }
+            self.prewarmPanel()
+        }
     }
 
     func stop() {
         guard isStarted else { return }
         isStarted = false
+        prewarmTask?.cancel()
+        prewarmTask = nil
+        idleMeasureTask?.cancel()
+        idleMeasureTask = nil
         store.stop()
-        popover?.performClose(nil)
+        closePanel(suppressNextToggle: false)
         releasePanel()
 
         if let statusItem {
@@ -371,8 +469,8 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
     private func togglePanel(_ sender: Any?) {
         guard !toggleGate.consumeSuppression() else { return }
 
-        if popover?.isShown == true {
-            popover?.performClose(sender)
+        if panel?.isVisible == true {
+            closePanel(suppressNextToggle: false)
         } else {
             showPanel(route: .dashboard)
         }
@@ -385,194 +483,532 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
     }
 
     private func showDashboard() {
+        guard isStarted else { return }
         showPanel(route: .dashboard)
     }
 
-    private func makeRootView(route: MenuBarPanelRoute) -> MenuBarPanelRootView {
-        MenuBarPanelRootView(
-            route: route,
-            panelState: panelState,
+    private func prewarmPanel() {
+        _ = ensurePanel()
+        _ = resolvedSize(for: .dashboard)
+        _ = resolvedSize(for: .settings)
+    }
+
+    private func scheduleIdleMeasurement() {
+        idleMeasureTask?.cancel()
+        idleMeasureTask = Task { @MainActor [weak self] in
+            await Task.yield()
+            guard let self,
+                  self.isStarted,
+                  !Task.isCancelled,
+                  self.panel?.isVisible != true else {
+                return
+            }
+            if self.dashboardController != nil {
+                _ = self.resolvedSize(for: .dashboard)
+            }
+            if self.settingsController != nil {
+                _ = self.resolvedSize(for: .settings)
+            }
+        }
+    }
+
+    private func ensurePanel() -> (KeyablePanel, PanelClipView) {
+        if let panel, let clipView {
+            return (panel, clipView)
+        }
+
+        let initialRect = NSRect(
+            x: 0,
+            y: 0,
+            width: MenuBarPanelRoute.dashboard.width,
+            height: 280
+        )
+        let panel = KeyablePanel(
+            contentRect: initialRect,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.hidesOnDeactivate = false
+        panel.isMovable = false
+        panel.isReleasedWhenClosed = false
+        panel.level = .popUpMenu
+        panel.collectionBehavior = [
+            .transient,
+            .moveToActiveSpace,
+            .fullScreenAuxiliary,
+            .ignoresCycle
+        ]
+
+        let backdrop = NSVisualEffectView(frame: initialRect)
+        backdrop.autoresizingMask = [.width, .height]
+        backdrop.material = .popover
+        backdrop.blendingMode = .behindWindow
+        backdrop.state = .active
+        backdrop.maskImage = Self.roundedMaskImage(
+            cornerRadius: Self.panelCornerRadius
+        )
+
+        let clip = PanelClipView(frame: backdrop.bounds)
+        clip.autoresizingMask = [.width, .height]
+
+        let border = PanelBorderView(frame: backdrop.bounds)
+        border.autoresizingMask = [.width, .height]
+
+        backdrop.addSubview(clip)
+        backdrop.addSubview(border)
+        panel.contentView = backdrop
+
+        self.panel = panel
+        self.clipView = clip
+        return (panel, clip)
+    }
+
+    private func ensureDashboardController() -> NSHostingController<DashboardHostView> {
+        if let dashboardController {
+            return dashboardController
+        }
+        let (_, clip) = ensurePanel()
+        let rootView = DashboardHostView(
+            clockState: clockState,
             store: store,
             preferences: preferences,
             launchAtLogin: launchAtLogin,
             updateController: updateController,
             openSettings: { [weak self] in
-                self?.showSettings()
+                DispatchQueue.main.async {
+                    self?.showSettings()
+                }
             },
-            showDashboard: { [weak self] in
-                self?.showDashboard()
+            onHeightChange: { [weak self] height in
+                self?.handleContentHeightChange(height, for: .dashboard)
             }
         )
+        let controller = NSHostingController(rootView: rootView)
+        controller.sizingOptions = []
+        clip.addSubview(controller.view)
+        self.dashboardController = controller
+        self.dashboardHeightDirty = true
+        return controller
     }
 
-    private func ensurePopover(
-        initialRoute: MenuBarPanelRoute
-    ) -> (NSPopover, NSHostingController<MenuBarPanelRootView>) {
-        if let popover, let hostingController {
-            return (popover, hostingController)
+    private func ensureSettingsController() -> NSHostingController<SettingsHostView> {
+        if let settingsController {
+            return settingsController
+        }
+        let (_, clip) = ensurePanel()
+        let rootView = SettingsHostView(
+            store: store,
+            preferences: preferences,
+            launchAtLogin: launchAtLogin,
+            updateController: updateController,
+            showDashboard: { [weak self] in
+                DispatchQueue.main.async {
+                    self?.showDashboard()
+                }
+            },
+            onHeightChange: { [weak self] height in
+                self?.handleContentHeightChange(height, for: .settings)
+            }
+        )
+        let controller = NSHostingController(rootView: rootView)
+        controller.sizingOptions = []
+        controller.view.isHidden = true
+        controller.view.alphaValue = 0
+        clip.addSubview(controller.view)
+        self.settingsController = controller
+        self.settingsHeightDirty = true
+        return controller
+    }
+
+    private func measureHeight<Content: View>(
+        of controller: NSHostingController<Content>,
+        width: CGFloat
+    ) -> CGFloat {
+        let measured = controller.sizeThatFits(
+            in: NSSize(width: width, height: .greatestFiniteMagnitude)
+        )
+        return max(ceil(measured.height), 60)
+    }
+
+    private func resolvedSize(for route: MenuBarPanelRoute) -> NSSize {
+        switch route {
+        case .dashboard:
+            let controller = ensureDashboardController()
+            let height: CGFloat
+            if !dashboardHeightDirty, cachedDashboardHeight > 0 {
+                height = cachedDashboardHeight
+            } else {
+                height = measureHeight(of: controller, width: route.width)
+                cachedDashboardHeight = height
+                dashboardHeightDirty = false
+            }
+            let view = controller.view
+            if abs(view.frame.width - route.width) > 0.5 ||
+                abs(view.frame.height - height) > 0.5 {
+                view.frame.size = NSSize(width: route.width, height: height)
+            }
+            return NSSize(width: route.width, height: height)
+
+        case .settings:
+            let controller = ensureSettingsController()
+            let height: CGFloat
+            if !settingsHeightDirty, cachedSettingsHeight > 0 {
+                height = cachedSettingsHeight
+            } else {
+                height = measureHeight(of: controller, width: route.width)
+                cachedSettingsHeight = height
+                settingsHeightDirty = false
+            }
+            let view = controller.view
+            if abs(view.frame.width - route.width) > 0.5 ||
+                abs(view.frame.height - height) > 0.5 {
+                view.frame.size = NSSize(width: route.width, height: height)
+            }
+            return NSSize(width: route.width, height: height)
+        }
+    }
+
+    private func captureAnchor(from button: NSStatusBarButton) {
+        let rectInWindow = button.convert(button.bounds, to: nil)
+        let screenRect = button.window?.convertToScreen(rectInWindow)
+            ?? NSRect(x: 0, y: 0, width: 32, height: 24)
+        let screen = button.window?.screen
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        let visibleFrame = screen?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+
+        anchorMidX = screenRect.midX
+        anchorTopY = min(
+            screenRect.minY - Self.menuBarGap,
+            visibleFrame.maxY - Self.menuBarGap
+        )
+        anchorVisibleFrame = visibleFrame
+    }
+
+    private func targetFrame(for size: NSSize) -> NSRect {
+        if anchorMidX == nil, let button = statusItem?.button {
+            captureAnchor(from: button)
+        }
+        let visibleFrame = anchorVisibleFrame
+            ?? NSScreen.main?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let midX = anchorMidX ?? visibleFrame.midX
+        let topY = anchorTopY ?? (visibleFrame.maxY - Self.menuBarGap)
+
+        var x = round(midX - size.width / 2)
+        let minX = visibleFrame.minX + Self.screenMargin
+        let maxX = visibleFrame.maxX - size.width - Self.screenMargin
+        if maxX >= minX {
+            x = min(max(x, minX), maxX)
         }
 
-        panelRoute = initialRoute
-        let hostingController = NSHostingController(
-            rootView: makeRootView(route: initialRoute)
+        let y = max(
+            round(topY - size.height),
+            visibleFrame.minY + Self.screenMargin
         )
-        hostingController.sizingOptions = [.preferredContentSize]
-
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.animates = false
-        popover.delegate = self
-        popover.contentViewController = hostingController
-
-        self.hostingController = hostingController
-        self.popover = popover
-        return (popover, hostingController)
+        return NSRect(x: x, y: y, width: size.width, height: size.height)
     }
 
     private func showPanel(route: MenuBarPanelRoute) {
         guard let button = statusItem?.button else { return }
 
-        let (popover, hostingController) = ensurePopover(initialRoute: route)
-        if popover.isShown {
+        let (panel, clip) = ensurePanel()
+        if panel.isVisible {
             guard panelRoute != route else { return }
-            transition(to: route, in: popover, hostingController: hostingController)
+            transition(to: route, in: panel, clip: clip)
             return
         }
 
-        fadeInTask?.cancel()
-        fadeInTask = nil
         transitionGeneration += 1
-        popover.animates = false
-        hostingController.sizingOptions = [.preferredContentSize]
-        panelState.contentOpacity = 1
-        panelState.isPresented = true
+        isTransitioning = false
+        panelRoute = route
+        clockState.now = Date()
+        captureAnchor(from: button)
 
-        if panelRoute != route {
-            panelRoute = route
-            hostingController.rootView = makeRootView(route: route)
+        let dashView = ensureDashboardController().view
+        let setView = (route == .settings ? ensureSettingsController() : settingsController)?.view
+        let size = resolvedSize(for: route)
+
+        switch route {
+        case .dashboard:
+            dashView.isHidden = false
+            dashView.alphaValue = 1
+            setView?.isHidden = true
+            setView?.alphaValue = 0
+        case .settings:
+            let ensuredSetView = setView ?? ensureSettingsController().view
+            ensuredSetView.isHidden = false
+            ensuredSetView.alphaValue = 1
+            dashView.isHidden = true
+            dashView.alphaValue = 0
         }
 
-        let targetSize: NSSize
-        let preferred = hostingController.preferredContentSize
-        if abs(preferred.width - route.width) < 1, preferred.height > 0 {
-            targetSize = preferred
-        } else {
-            let measured = hostingController.sizeThatFits(
-                in: NSSize(
-                    width: route.width,
-                    height: .greatestFiniteMagnitude
-                )
-            )
-            targetSize = NSSize(
-                width: route.width,
-                height: ceil(measured.height)
-            )
-            hostingController.preferredContentSize = targetSize
-        }
-        popover.contentSize = targetSize
+        let frame = targetFrame(for: size)
+        panel.setFrame(frame, display: true)
+        clip.needsLayout = true
+        clip.layoutSubtreeIfNeeded()
+        panel.invalidateShadow()
 
-        // Status-item clicks do not activate an LSUIElement app automatically.
-        // Activate first so Liquid Glass resolves its active appearance.
+        // Present immediately without open transition animation, and activate
+        // so Liquid Glass renders its active appearance.
+        panel.orderFrontRegardless()
         application.activate()
-        popover.show(
-            relativeTo: button.bounds,
-            of: button,
-            preferredEdge: .minY
-        )
-        popover.contentViewController?.view.window?.makeKey()
+        panel.makeKey()
+
+        startClock()
+        startDismissMonitors()
     }
 
     private func transition(
         to route: MenuBarPanelRoute,
-        in popover: NSPopover,
-        hostingController: NSHostingController<MenuBarPanelRootView>
+        in panel: KeyablePanel,
+        clip: PanelClipView
     ) {
-        fadeInTask?.cancel()
-        fadeInTask = nil
         transitionGeneration += 1
         let generation = transitionGeneration
-
-        // Freeze SwiftUI-driven resizing while AppKit expands both axes in a
-        // single unified animation, then fade the new view in.
-        hostingController.sizingOptions = []
-        panelState.contentOpacity = 0
+        isTransitioning = true
         panelRoute = route
-        hostingController.rootView = makeRootView(route: route)
 
-        let measured = hostingController.sizeThatFits(
-            in: NSSize(
-                width: route.width,
-                height: .greatestFiniteMagnitude
-            )
-        )
-        let targetSize = NSSize(
-            width: route.width,
-            height: ceil(measured.height)
-        )
+        let dashController = ensureDashboardController()
+        let setController = ensureSettingsController()
+        let incoming: NSView
+        let outgoing: NSView
+        let size: NSSize
 
-        popover.animates = true
+        switch route {
+        case .dashboard:
+            incoming = dashController.view
+            outgoing = setController.view
+            let h = measureHeight(of: dashController, width: route.width)
+            cachedDashboardHeight = h
+            dashboardHeightDirty = false
+            size = NSSize(width: route.width, height: h)
+        case .settings:
+            incoming = setController.view
+            outgoing = dashController.view
+            let h = measureHeight(of: setController, width: route.width)
+            cachedSettingsHeight = h
+            settingsHeightDirty = false
+            size = NSSize(width: route.width, height: h)
+        }
+
+        incoming.frame = NSRect(
+            x: round((clip.bounds.width - size.width) / 2),
+            y: 0,
+            width: size.width,
+            height: size.height
+        )
+        outgoing.alphaValue = 0
+        outgoing.isHidden = true
+        incoming.alphaValue = 0
+        incoming.isHidden = false
+        clip.needsLayout = true
+        clip.layoutSubtreeIfNeeded()
+
+        let destinationFrame = targetFrame(for: size)
+
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.20
-            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            popover.contentSize = targetSize
+            context.duration = 0.18
+            context.timingFunction = CAMediaTimingFunction(
+                controlPoints: 0.2,
+                0.88,
+                0.25,
+                1.0
+            )
+            panel.animator().setFrame(destinationFrame, display: true)
+            incoming.animator().alphaValue = 1
         } completionHandler: { [weak self] in
             Task { @MainActor in
                 guard let self, self.transitionGeneration == generation else {
                     return
                 }
-                self.popover?.animates = false
-                self.hostingController?.preferredContentSize = targetSize
-                self.hostingController?.sizingOptions = [.preferredContentSize]
-            }
-        }
-
-        fadeInTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(90))
-            guard !Task.isCancelled,
-                  let self,
-                  self.transitionGeneration == generation,
-                  self.popover?.isShown == true else {
-                return
-            }
-            withAnimation(.easeOut(duration: 0.16)) {
-                self.panelState.contentOpacity = 1
+                self.isTransitioning = false
+                incoming.alphaValue = 1
+                panel.invalidateShadow()
             }
         }
     }
 
-    func popoverDidClose(_ notification: Notification) {
-        guard let closedPopover = notification.object as? NSPopover,
-              closedPopover === popover else {
+    private func handleContentHeightChange(
+        _ rawHeight: CGFloat,
+        for route: MenuBarPanelRoute
+    ) {
+        let height = ceil(rawHeight)
+        guard height >= 60 else { return }
+
+        switch route {
+        case .dashboard:
+            cachedDashboardHeight = height
+            dashboardHeightDirty = false
+            dashboardController?.view.frame.size = NSSize(
+                width: route.width,
+                height: height
+            )
+        case .settings:
+            cachedSettingsHeight = height
+            settingsHeightDirty = false
+            settingsController?.view.frame.size = NSSize(
+                width: route.width,
+                height: height
+            )
+        }
+
+        guard let panel,
+              panel.isVisible,
+              !isTransitioning,
+              panelRoute == route else {
             return
         }
-        fadeInTask?.cancel()
-        fadeInTask = nil
+        let nextFrame = targetFrame(
+            for: NSSize(width: route.width, height: height)
+        )
+        if abs(panel.frame.height - nextFrame.height) > 0.5 ||
+            abs(panel.frame.origin.y - nextFrame.origin.y) > 0.5 {
+            panel.setFrame(nextFrame, display: true)
+            clipView?.needsLayout = true
+            panel.invalidateShadow()
+        }
+    }
+
+    private func closePanel(suppressNextToggle: Bool) {
+        stopDismissMonitors()
+        stopClock()
         transitionGeneration += 1
-        toggleGate.panelDidClose()
-        panelState.isPresented = false
-        panelState.contentOpacity = 1
-        popover?.animates = false
-        hostingController?.sizingOptions = [.preferredContentSize]
+        isTransitioning = false
+
+        guard let panel, panel.isVisible else { return }
+
+        if suppressNextToggle {
+            toggleGate.panelDidClose()
+            DispatchQueue.main.async { [weak self] in
+                self?.toggleGate.clearSuppression()
+            }
+        }
+
+        panel.orderOut(nil)
+        anchorMidX = nil
+        anchorTopY = nil
+        anchorVisibleFrame = nil
+
         if panelRoute != .dashboard {
             panelRoute = .dashboard
-            hostingController?.rootView = makeRootView(route: .dashboard)
-        }
-        DispatchQueue.main.async { [weak self] in
-            self?.toggleGate.clearSuppression()
+            dashboardController?.view.isHidden = false
+            dashboardController?.view.alphaValue = 1
+            settingsController?.view.isHidden = true
+            settingsController?.view.alphaValue = 0
         }
     }
 
     private func releasePanel() {
-        fadeInTask?.cancel()
-        fadeInTask = nil
-        transitionGeneration += 1
-        panelState.isPresented = false
-        panelState.contentOpacity = 1
+        stopDismissMonitors()
+        stopClock()
+        panel?.orderOut(nil)
+        dashboardController?.view.removeFromSuperview()
+        settingsController?.view.removeFromSuperview()
+        dashboardController = nil
+        settingsController = nil
+        clipView = nil
+        panel = nil
+        cachedDashboardHeight = 0
+        cachedSettingsHeight = 0
+        dashboardHeightDirty = true
+        settingsHeightDirty = true
         panelRoute = .dashboard
-        popover?.delegate = nil
-        popover?.contentViewController = nil
-        popover = nil
-        hostingController = nil
+        anchorMidX = nil
+        anchorTopY = nil
+        anchorVisibleFrame = nil
+    }
+
+    private func startClock() {
+        guard clockTask == nil else { return }
+        clockTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .seconds(60))
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled, let self else { return }
+                self.clockState.now = Date()
+            }
+        }
+    }
+
+    private func stopClock() {
+        clockTask?.cancel()
+        clockTask = nil
+    }
+
+    private func startDismissMonitors() {
+        stopDismissMonitors()
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(applicationDidResignActive(_:)),
+            name: NSApplication.didResignActiveNotification,
+            object: nil
+        )
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(activeSpaceDidChange(_:)),
+            name: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil
+        )
+
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.closePanel(suppressNextToggle: false)
+            }
+        }
+
+        localEventMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.keyDown]
+        ) { [weak self] event in
+            guard let self else { return event }
+            if event.keyCode == 53 {
+                self.closePanel(suppressNextToggle: false)
+                return nil
+            }
+            return event
+        }
+    }
+
+    private func stopDismissMonitors() {
+        NotificationCenter.default.removeObserver(
+            self,
+            name: NSApplication.didResignActiveNotification,
+            object: nil
+        )
+        NSWorkspace.shared.notificationCenter.removeObserver(
+            self,
+            name: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil
+        )
+        if let globalMouseMonitor {
+            NSEvent.removeMonitor(globalMouseMonitor)
+            self.globalMouseMonitor = nil
+        }
+        if let localEventMonitor {
+            NSEvent.removeMonitor(localEventMonitor)
+            self.localEventMonitor = nil
+        }
+    }
+
+    @objc
+    private func applicationDidResignActive(_ notification: Notification) {
+        closePanel(suppressNextToggle: false)
+    }
+
+    @objc
+    private func activeSpaceDidChange(_ notification: Notification) {
+        closePanel(suppressNextToggle: false)
     }
 
     private func trackMenuBarState() {
@@ -581,6 +1017,8 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         store.setTrackedProviders(preferences.trackedProviderIDs)
         let state = withObservationTracking {
             _ = preferences.language
+            _ = preferences.providerOrder
+            _ = store.states
             return (
                 groups: store.menuBarProviderReadings(
                     for: preferences.menuBarProviderConfigurations,
@@ -598,6 +1036,12 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         store.setTrackedProviders(state.trackedProviders)
         store.setRefreshInterval(state.refreshInterval)
         updateStatusItem(with: state.groups)
+
+        dashboardHeightDirty = true
+        settingsHeightDirty = true
+        if panel?.isVisible != true {
+            scheduleIdleMeasurement()
+        }
     }
 
     private func updateStatusItem(with groups: [MenuBarProviderReadings]) {
@@ -640,65 +1084,89 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         image.isTemplate = true
         return image
     }
+
+    private static func roundedMaskImage(cornerRadius: CGFloat) -> NSImage {
+        let edgeLength = cornerRadius * 2 + 2
+        let image = NSImage(
+            size: NSSize(width: edgeLength, height: edgeLength),
+            flipped: false
+        ) { rect in
+            let path = NSBezierPath(
+                roundedRect: rect,
+                xRadius: cornerRadius,
+                yRadius: cornerRadius
+            )
+            NSColor.black.set()
+            path.fill()
+            return true
+        }
+        image.capInsets = NSEdgeInsets(
+            top: cornerRadius,
+            left: cornerRadius,
+            bottom: cornerRadius,
+            right: cornerRadius
+        )
+        image.resizingMode = .stretch
+        return image
+    }
 }
 
-private struct MenuBarPanelRootView: View {
-    let route: MenuBarPanelRoute
-    @Bindable var panelState: MenuBarPanelState
+private struct DashboardHostView: View {
+    @Bindable var clockState: MenuBarClockState
+    let store: UsageStore
+    @Bindable var preferences: AppPreferences
+    let launchAtLogin: LaunchAtLoginController
+    @Bindable var updateController: UpdateController
+    let openSettings: @MainActor () -> Void
+    let onHeightChange: @MainActor (CGFloat) -> Void
+
+    var body: some View {
+        let language = preferences.language
+        DashboardView(
+            store: store,
+            launchAtLogin: launchAtLogin,
+            usageDisplayMode: $preferences.usageDisplayMode,
+            refreshInterval: $preferences.refreshInterval,
+            availableUpdateVersion: updateController.availableVersion,
+            isCheckingForUpdates: updateController.isChecking,
+            checkForUpdates: updateController.checkForUpdates,
+            openSettings: openSettings,
+            providerOrder: preferences.providerOrder,
+            now: clockState.now
+        )
+        .environment(\.appLanguage, language)
+        .environment(\.locale, language.resolvedLocale)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            ceil(proxy.size.height)
+        } action: { height in
+            onHeightChange(height)
+        }
+    }
+}
+
+private struct SettingsHostView: View {
     let store: UsageStore
     @Bindable var preferences: AppPreferences
     @Bindable var launchAtLogin: LaunchAtLoginController
     @Bindable var updateController: UpdateController
-    let openSettings: @MainActor () -> Void
     let showDashboard: @MainActor () -> Void
-
-    @State private var now = Date()
+    let onHeightChange: @MainActor (CGFloat) -> Void
 
     var body: some View {
         let language = preferences.language
-        Group {
-            switch route {
-            case .dashboard:
-                DashboardView(
-                    store: store,
-                    launchAtLogin: launchAtLogin,
-                    usageDisplayMode: $preferences.usageDisplayMode,
-                    refreshInterval: $preferences.refreshInterval,
-                    availableUpdateVersion: updateController.availableVersion,
-                    isCheckingForUpdates: updateController.isChecking,
-                    checkForUpdates: updateController.checkForUpdates,
-                    openSettings: openSettings,
-                    providerOrder: preferences.providerOrder,
-                    now: now
-                )
-            case .settings:
-                SettingsView(
-                    store: store,
-                    preferences: preferences,
-                    launchAtLogin: launchAtLogin,
-                    updateController: updateController,
-                    showDashboard: showDashboard
-                )
-            }
-        }
-        .frame(width: route.width, alignment: .top)
-        .opacity(panelState.contentOpacity)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .clipped()
+        SettingsView(
+            store: store,
+            preferences: preferences,
+            launchAtLogin: launchAtLogin,
+            updateController: updateController,
+            showDashboard: showDashboard
+        )
+        .environment(\.appLanguage, language)
         .environment(\.locale, language.resolvedLocale)
-        .id(language)
-        .task(id: panelState.isPresented) {
-            guard panelState.isPresented else { return }
-            now = Date()
-            while !Task.isCancelled {
-                do {
-                    try await Task.sleep(for: .seconds(60))
-                } catch {
-                    return
-                }
-                guard !Task.isCancelled else { return }
-                now = Date()
-            }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            ceil(proxy.size.height)
+        } action: { height in
+            onHeightChange(height)
         }
     }
 }

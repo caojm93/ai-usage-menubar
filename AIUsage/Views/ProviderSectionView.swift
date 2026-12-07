@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct ProviderSectionView: View {
+    @Environment(\.appLanguage) private var appLanguage
     let state: ProviderState
     let displayMode: UsageDisplayMode
     let now: Date?
@@ -17,6 +18,7 @@ struct ProviderSectionView: View {
     }
 
     var body: some View {
+        let _ = appLanguage
         VStack(alignment: .leading, spacing: 0) {
             providerHeader
             if let snapshot = state.snapshot, snapshot.hasPanelContent {
@@ -511,12 +513,14 @@ private struct QuotaGrid: View {
 }
 
 private struct QuotaTile: View {
+    @Environment(\.appLanguage) private var appLanguage
     let window: QuotaWindow
     let measuredAt: Date
     let displayMode: UsageDisplayMode
     let now: Date?
 
     var body: some View {
+        let _ = appLanguage
         let timing = QuotaTimingPresentation(
             window: window,
             measuredAt: measuredAt,

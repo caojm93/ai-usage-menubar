@@ -24,13 +24,13 @@ enum AppVersion {
     }
 
     static var displayText: String {
-        "v\(shortVersion)"
-    }
-
-    static var detailedText: String {
         if let buildNumber {
             return "v\(shortVersion) (\(buildNumber))"
         }
-        return displayText
+        return "v\(shortVersion)"
+    }
+
+    static var detailedText: String {
+        displayText
     }
 }

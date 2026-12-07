@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct DashboardView: View {
+    @Environment(\.appLanguage) private var appLanguage
     @Bindable var store: UsageStore
     @Bindable var launchAtLogin: LaunchAtLoginController
     @Binding var usageDisplayMode: UsageDisplayMode
@@ -14,6 +15,7 @@ struct DashboardView: View {
     var now: Date? = nil
 
     var body: some View {
+        let _ = appLanguage
         // Keep the container on the footer only. One spanning the scroll view
         // lets the provider cards' glass escape the scroll clip and draw over
         // the header and footer.
@@ -150,12 +152,14 @@ struct RefreshButtonLabel: View {
 }
 
 struct DashboardContentView: View {
+    @Environment(\.appLanguage) private var appLanguage
     @Bindable var store: UsageStore
     @Binding var usageDisplayMode: UsageDisplayMode
     var providerOrder: [ProviderID] = ProviderID.allCases
     var now: Date? = nil
 
     var body: some View {
+        let _ = appLanguage
         VStack(spacing: 8) {
             header
             providerRows

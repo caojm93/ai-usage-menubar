@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct SettingsView: View {
+    @Environment(\.appLanguage) private var appLanguage
     @Bindable var store: UsageStore
     @Bindable var preferences: AppPreferences
     @Bindable var launchAtLogin: LaunchAtLoginController
@@ -12,6 +13,7 @@ struct SettingsView: View {
     @State private var draggingProvider: ProviderID?
 
     var body: some View {
+        let _ = appLanguage
         GlassEffectContainer(spacing: 10) {
             VStack(alignment: .leading, spacing: 16) {
                 header
@@ -298,7 +300,10 @@ struct SettingsView: View {
 }
 
 private struct ProviderSettingsHeader: View {
+    @Environment(\.appLanguage) private var appLanguage
+
     var body: some View {
+        let _ = appLanguage
         HStack(spacing: 10) {
             Text(L10n.tr("Provider"))
                 .frame(width: 130, alignment: .leading)
@@ -315,6 +320,7 @@ private struct ProviderSettingsHeader: View {
 }
 
 private struct ProviderSettingsRow: View {
+    @Environment(\.appLanguage) private var appLanguage
     let descriptor: ProviderDescriptor
     let state: ProviderState?
     let isTracking: Bool
@@ -332,6 +338,7 @@ private struct ProviderSettingsRow: View {
     let rowsSpace: String
 
     var body: some View {
+        let _ = appLanguage
         HStack(alignment: .center, spacing: 10) {
             HStack(spacing: 8) {
                 ProviderIcon(provider: descriptor.id, size: 22)
@@ -597,9 +604,11 @@ struct WrappingHStack: Layout {
 }
 
 private struct ProviderStatusView: View {
+    @Environment(\.appLanguage) private var appLanguage
     let state: ProviderState?
 
     var body: some View {
+        let _ = appLanguage
         let presentation = ProviderStatusPresentation(state: state)
 
         Label(presentation.text, systemImage: presentation.systemImage)
