@@ -84,15 +84,48 @@ struct MenuBarPresentation: Equatable, Sendable {
         showsStaleIndicator = reading.isStale
     }
 
+    private static let currencyFormatterCache = MenuBarCurrencyFormatterCache()
+
     private static func currency(_ amount: Double, code: String) -> String {
-        let formatter = NumberFormatter()
-        formatter.locale = L10n.effectiveLanguage.resolvedLocale
-        formatter.numberStyle = .currency
-        formatter.currencyCode = code
-        formatter.minimumFractionDigits = 0
-        formatter.maximumFractionDigits = 2
+        let locale = L10n.effectiveLanguage.resolvedLocale
+        return currencyFormatterCache.format(
+            amount,
+            code: code,
+            locale: locale
+        ) ?? "\(amount.formatted(.number.precision(.fractionLength(0...2)))) \(code)"
+    }
+}
+
+private final class MenuBarCurrencyFormatterCache: @unchecked Sendable {
+    private struct Key: Hashable {
+        let localeIdentifier: String
+        let currencyCode: String
+    }
+
+    private let lock = NSLock()
+    private var formatters: [Key: NumberFormatter] = [:]
+
+    func format(_ amount: Double, code: String, locale: Locale) -> String? {
+        let key = Key(
+            localeIdentifier: locale.identifier,
+            currencyCode: code
+        )
+        lock.lock()
+        defer { lock.unlock() }
+        let formatter: NumberFormatter
+        if let cached = formatters[key] {
+            formatter = cached
+        } else {
+            let created = NumberFormatter()
+            created.locale = locale
+            created.numberStyle = .currency
+            created.currencyCode = code
+            created.minimumFractionDigits = 0
+            created.maximumFractionDigits = 2
+            formatters[key] = created
+            formatter = created
+        }
         return formatter.string(from: NSNumber(value: amount))
-            ?? "\(amount.formatted(.number.precision(.fractionLength(0...2)))) \(code)"
     }
 }
 

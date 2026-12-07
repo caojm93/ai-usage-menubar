@@ -4,13 +4,16 @@ import SwiftUI
 struct ProviderSectionView: View {
     let state: ProviderState
     let displayMode: UsageDisplayMode
+    let now: Date?
 
     init(
         state: ProviderState,
-        displayMode: UsageDisplayMode = .used
+        displayMode: UsageDisplayMode = .used,
+        now: Date? = nil
     ) {
         self.state = state
         self.displayMode = displayMode
+        self.now = now
     }
 
     var body: some View {
@@ -21,7 +24,8 @@ struct ProviderSectionView: View {
                     QuotaGrid(
                         windows: snapshot.windows,
                         measuredAt: snapshot.fetchedAt,
-                        displayMode: displayMode
+                        displayMode: displayMode,
+                        now: now
                     )
                     .padding(.horizontal, 10)
                     .padding(.bottom, 6)
@@ -33,7 +37,7 @@ struct ProviderSectionView: View {
                     )
                 }
                 if let resets = snapshot.resets, resets.availableCount > 0 {
-                    ResetsRow(resets: resets)
+                    ResetsRow(resets: resets, now: now)
                 }
             } else if state.isRefreshing {
                 ProviderStatusRow(
@@ -171,26 +175,70 @@ struct BillingUsagePresentation: Equatable {
         }
     }
 
+    private static let formatterCache = BillingFormatterCache()
+
     private static func currency(
         _ amount: Double,
         code: String,
         locale: Locale
     ) -> String {
-        let formatter = NumberFormatter()
-        formatter.locale = locale
-        formatter.numberStyle = .currency
-        formatter.currencyCode = code
-        formatter.minimumFractionDigits = 2
-        formatter.maximumFractionDigits = 2
-        return formatter.string(from: NSNumber(value: amount)) ?? "\(amount)"
+        formatterCache.currency(amount, code: code, locale: locale) ?? "\(amount)"
     }
 
     private static func integer(_ value: Int, locale: Locale) -> String {
-        let formatter = NumberFormatter()
-        formatter.locale = locale
-        formatter.numberStyle = .decimal
-        formatter.maximumFractionDigits = 0
-        return formatter.string(from: NSNumber(value: value)) ?? "\(value)"
+        formatterCache.integer(value, locale: locale) ?? "\(value)"
+    }
+}
+
+private final class BillingFormatterCache: @unchecked Sendable {
+    private struct CurrencyKey: Hashable {
+        let localeIdentifier: String
+        let currencyCode: String
+    }
+
+    private let lock = NSLock()
+    private var currencyFormatters: [CurrencyKey: NumberFormatter] = [:]
+    private var integerFormatters: [String: NumberFormatter] = [:]
+
+    func currency(_ amount: Double, code: String, locale: Locale) -> String? {
+        let key = CurrencyKey(
+            localeIdentifier: locale.identifier,
+            currencyCode: code
+        )
+        lock.lock()
+        defer { lock.unlock() }
+        let formatter: NumberFormatter
+        if let cached = currencyFormatters[key] {
+            formatter = cached
+        } else {
+            let created = NumberFormatter()
+            created.locale = locale
+            created.numberStyle = .currency
+            created.currencyCode = code
+            created.minimumFractionDigits = 2
+            created.maximumFractionDigits = 2
+            currencyFormatters[key] = created
+            formatter = created
+        }
+        return formatter.string(from: NSNumber(value: amount))
+    }
+
+    func integer(_ value: Int, locale: Locale) -> String? {
+        let key = locale.identifier
+        lock.lock()
+        defer { lock.unlock() }
+        let formatter: NumberFormatter
+        if let cached = integerFormatters[key] {
+            formatter = cached
+        } else {
+            let created = NumberFormatter()
+            created.locale = locale
+            created.numberStyle = .decimal
+            created.maximumFractionDigits = 0
+            integerFormatters[key] = created
+            formatter = created
+        }
+        return formatter.string(from: NSNumber(value: value))
     }
 }
 
@@ -369,54 +417,53 @@ struct ResetsPresentation: Equatable {
 private struct ResetsRow: View {
     @Environment(\.locale) private var locale
     let resets: UsageResets
+    let now: Date?
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 60)) { context in
-            let presentation = ResetsPresentation(
-                resets: resets,
-                now: context.date,
-                locale: locale
-            )
+        let presentation = ResetsPresentation(
+            resets: resets,
+            now: now ?? Date(),
+            locale: locale
+        )
 
-            HStack(spacing: 7) {
-                Image(systemName: "arrow.counterclockwise")
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 14, height: 14)
+        HStack(spacing: 7) {
+            Image(systemName: "arrow.counterclockwise")
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(.tertiary)
+                .frame(width: 14, height: 14)
 
-                Text(L10n.tr("Resets"))
-                    .foregroundStyle(.secondary)
+            Text(L10n.tr("Resets"))
+                .foregroundStyle(.secondary)
 
-                Spacer(minLength: 8)
+            Spacer(minLength: 8)
 
-                HStack(spacing: 4) {
-                    Text(presentation.valueText)
-                        .fontWeight(.medium)
-                    if let expiry = presentation.expiryText {
-                        Text("·")
-                            .foregroundStyle(.tertiary)
-                        Text(expiry)
-                            .foregroundStyle(
-                                presentation.isExpiringSoon
-                                    ? AnyShapeStyle(UsagePalette.warning)
-                                    : AnyShapeStyle(.secondary)
-                            )
-                    }
+            HStack(spacing: 4) {
+                Text(presentation.valueText)
+                    .fontWeight(.medium)
+                if let expiry = presentation.expiryText {
+                    Text("·")
+                        .foregroundStyle(.tertiary)
+                    Text(expiry)
+                        .foregroundStyle(
+                            presentation.isExpiringSoon
+                                ? AnyShapeStyle(UsagePalette.warning)
+                                : AnyShapeStyle(.secondary)
+                        )
                 }
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
             }
-            .font(.caption)
-            .frame(maxWidth: .infinity, minHeight: 24)
-            .padding(.horizontal, 14)
-            .padding(.bottom, 8)
-            .contentShape(Rectangle())
-            .help(presentation.helpText)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(L10n.tr("Usage limit resets"))
-            .accessibilityValue(presentation.accessibilityValue)
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
         }
+        .font(.caption)
+        .frame(maxWidth: .infinity, minHeight: 24)
+        .padding(.horizontal, 14)
+        .padding(.bottom, 8)
+        .contentShape(Rectangle())
+        .help(presentation.helpText)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L10n.tr("Usage limit resets"))
+        .accessibilityValue(presentation.accessibilityValue)
     }
 }
 
@@ -424,6 +471,7 @@ private struct QuotaGrid: View {
     let windows: [QuotaWindow]
     let measuredAt: Date
     let displayMode: UsageDisplayMode
+    let now: Date?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -433,7 +481,8 @@ private struct QuotaGrid: View {
                         QuotaTile(
                             window: window,
                             measuredAt: measuredAt,
-                            displayMode: displayMode
+                            displayMode: displayMode,
+                            now: now
                         )
 
                         if columnIndex == 0, row.count == 2 {
@@ -465,76 +514,75 @@ private struct QuotaTile: View {
     let window: QuotaWindow
     let measuredAt: Date
     let displayMode: UsageDisplayMode
+    let now: Date?
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 60)) { context in
-            let timing = QuotaTimingPresentation(
-                window: window,
-                measuredAt: measuredAt,
-                now: context.date
-            )
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(window.kind.title)
-                        .font(.caption.weight(.medium))
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    HStack(alignment: .firstTextBaseline, spacing: 3) {
-                        Text(percentText)
-                            .font(.title3.monospacedDigit().weight(.semibold))
-                            .foregroundStyle(valueTint)
-                        Text(displayMode.valueSuffix)
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.secondary)
-                    }
+        let timing = QuotaTimingPresentation(
+            window: window,
+            measuredAt: measuredAt,
+            now: now ?? Date()
+        )
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(window.kind.title)
+                    .font(.caption.weight(.medium))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                }
-
-                GeometryReader { geometry in
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(.primary.opacity(0.1))
-                        Capsule()
-                            .fill(progressTint)
-                            .frame(
-                                width: geometry.size.width *
-                                    displayMode.renderedFraction(
-                                        from: window.usedPercent
-                                    )
-                            )
-                    }
-                }
-                .frame(height: 4)
-                .accessibilityHidden(true)
-
-                if let text = timing.text, let compactText = timing.compactText {
-                    HStack(spacing: 5) {
-                        if timing.isAtRisk {
-                            Image(systemName: "hourglass")
-                                .foregroundStyle(UsagePalette.warning)
-                        } else {
-                            Image(systemName: "clock")
-                                .foregroundStyle(.tertiary)
-                        }
-                        ViewThatFits(in: .horizontal) {
-                            Text(text)
-                            Text(compactText)
-                        }
+                Spacer(minLength: 4)
+                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                    Text(percentText)
+                        .font(.title3.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(valueTint)
+                    Text(displayMode.valueSuffix)
+                        .font(.caption2.weight(.medium))
                         .foregroundStyle(.secondary)
-                    }
-                    .font(.caption2)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            }
+
+            GeometryReader { geometry in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(.primary.opacity(0.1))
+                    Capsule()
+                        .fill(progressTint)
+                        .frame(
+                            width: geometry.size.width *
+                                displayMode.renderedFraction(
+                                    from: window.usedPercent
+                                )
+                        )
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .frame(maxWidth: .infinity, minHeight: 60, alignment: .topLeading)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(window.kind.title)
-            .accessibilityValue(accessibilityValue(timing))
+            .frame(height: 4)
+            .accessibilityHidden(true)
+
+            if let text = timing.text, let compactText = timing.compactText {
+                HStack(spacing: 5) {
+                    if timing.isAtRisk {
+                        Image(systemName: "hourglass")
+                            .foregroundStyle(UsagePalette.warning)
+                    } else {
+                        Image(systemName: "clock")
+                            .foregroundStyle(.tertiary)
+                    }
+                    ViewThatFits(in: .horizontal) {
+                        Text(text)
+                        Text(compactText)
+                    }
+                    .foregroundStyle(.secondary)
+                }
+                .font(.caption2)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity, minHeight: 60, alignment: .topLeading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(window.kind.title)
+        .accessibilityValue(accessibilityValue(timing))
     }
 
     private var percentText: String {

@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import QuartzCore
 import SwiftUI
 
 @MainActor
@@ -275,7 +276,7 @@ enum MenuBarStatusImageRenderer {
     }
 }
 
-enum MenuBarPanelRoute: Equatable {
+enum MenuBarPanelRoute: Equatable, Sendable {
     case dashboard
     case settings
 
@@ -290,6 +291,13 @@ enum MenuBarPanelRoute: Equatable {
 }
 
 @MainActor
+@Observable
+private final class MenuBarPanelState {
+    var route: MenuBarPanelRoute = .dashboard
+    var isPresented = false
+}
+
+@MainActor
 final class MenuBarController: NSObject, NSPopoverDelegate {
     private let store: UsageStore
     private let preferences: AppPreferences
@@ -300,7 +308,8 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
 
     private var statusItem: NSStatusItem?
     private var popover: NSPopover?
-    private var panelRoute: MenuBarPanelRoute = .dashboard
+    private var hostingController: NSHostingController<MenuBarPanelRootView>?
+    private let panelState = MenuBarPanelState()
     private var isStarted = false
     private var toggleGate = PanelToggleGate()
 
@@ -376,25 +385,78 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         showPanel(route: .dashboard)
     }
 
-    private func showPanel(route: MenuBarPanelRoute) {
-        guard let button = statusItem?.button else { return }
-
-        if let popover, popover.isShown {
-            guard panelRoute != route else { return }
-            installContent(for: route, in: popover)
-            return
+    private func ensurePopover(
+        initialRoute: MenuBarPanelRoute
+    ) -> (NSPopover, NSHostingController<MenuBarPanelRootView>) {
+        if let popover, let hostingController {
+            return (popover, hostingController)
         }
+
+        panelState.route = initialRoute
+        let rootView = MenuBarPanelRootView(
+            panelState: panelState,
+            store: store,
+            preferences: preferences,
+            launchAtLogin: launchAtLogin,
+            updateController: updateController,
+            openSettings: { [weak self] in
+                self?.showSettings()
+            },
+            showDashboard: { [weak self] in
+                self?.showDashboard()
+            }
+        )
+        let hostingController = NSHostingController(rootView: rootView)
+        hostingController.sizingOptions = [.preferredContentSize]
 
         let popover = NSPopover()
         popover.behavior = .transient
         popover.animates = true
         popover.delegate = self
+        popover.contentViewController = hostingController
+
+        self.hostingController = hostingController
         self.popover = popover
+        return (popover, hostingController)
+    }
+
+    private func showPanel(route: MenuBarPanelRoute) {
+        guard let button = statusItem?.button else { return }
+
+        let (popover, hostingController) = ensurePopover(initialRoute: route)
+        if popover.isShown {
+            guard panelState.route != route else { return }
+            transition(to: route)
+            return
+        }
+
+        if panelState.route != route {
+            panelState.route = route
+        }
+        panelState.isPresented = true
+
+        let targetSize: NSSize
+        let preferred = hostingController.preferredContentSize
+        if abs(preferred.width - route.width) < 1, preferred.height > 0 {
+            targetSize = preferred
+        } else {
+            let measured = hostingController.sizeThatFits(
+                in: NSSize(
+                    width: route.width,
+                    height: .greatestFiniteMagnitude
+                )
+            )
+            targetSize = NSSize(
+                width: route.width,
+                height: ceil(measured.height)
+            )
+            hostingController.preferredContentSize = targetSize
+        }
+        popover.contentSize = targetSize
 
         // Status-item clicks do not activate an LSUIElement app automatically.
         // Activate first so Liquid Glass resolves its active appearance.
         application.activate()
-        installContent(for: route, in: popover)
         popover.show(
             relativeTo: button.bounds,
             of: button,
@@ -403,55 +465,15 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         popover.contentViewController?.view.window?.makeKey()
     }
 
-    private func installContent(
-        for route: MenuBarPanelRoute,
-        in popover: NSPopover
-    ) {
-        let rootView: AnyView
-        switch route {
-        case .dashboard:
-            rootView = AnyView(
-                DashboardRootView(
-                    store: store,
-                    launchAtLogin: launchAtLogin,
-                    preferences: preferences,
-                    updateController: updateController,
-                    openSettings: { [weak self] in
-                        self?.showSettings()
-                    }
-                )
-            )
-        case .settings:
-            rootView = AnyView(
-                SettingsRootView(
-                    store: store,
-                    preferences: preferences,
-                    launchAtLogin: launchAtLogin,
-                    updateController: updateController,
-                    showDashboard: { [weak self] in
-                        self?.showDashboard()
-                    }
-                )
-            )
+    private func transition(to route: MenuBarPanelRoute) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.22
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            context.allowsImplicitAnimation = true
+            withAnimation(.easeInOut(duration: 0.22)) {
+                panelState.route = route
+            }
         }
-
-        let hostingController = NSHostingController(rootView: rootView)
-        hostingController.sizingOptions = [.preferredContentSize]
-
-        let measuredSize = hostingController.sizeThatFits(
-            in: NSSize(
-                width: route.width,
-                height: .greatestFiniteMagnitude
-            )
-        )
-        let contentSize = NSSize(
-            width: route.width,
-            height: ceil(measuredSize.height)
-        )
-        hostingController.preferredContentSize = contentSize
-        popover.contentViewController = hostingController
-        popover.contentSize = contentSize
-        panelRoute = route
     }
 
     func popoverDidClose(_ notification: Notification) {
@@ -460,17 +482,22 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
             return
         }
         toggleGate.panelDidClose()
-        releasePanel()
+        panelState.isPresented = false
+        if panelState.route != .dashboard {
+            panelState.route = .dashboard
+        }
         DispatchQueue.main.async { [weak self] in
             self?.toggleGate.clearSuppression()
         }
     }
 
     private func releasePanel() {
+        panelState.isPresented = false
+        panelState.route = .dashboard
         popover?.delegate = nil
         popover?.contentViewController = nil
         popover = nil
-        panelRoute = .dashboard
+        hostingController = nil
     }
 
     private func trackMenuBarState() {
@@ -540,48 +567,116 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
     }
 }
 
-private struct DashboardRootView: View {
-    let store: UsageStore
-    let launchAtLogin: LaunchAtLoginController
-    @Bindable var preferences: AppPreferences
-    @Bindable var updateController: UpdateController
-    let openSettings: @MainActor () -> Void
+private struct RouteIDKey: LayoutValueKey {
+    static let defaultValue: MenuBarPanelRoute? = nil
+}
 
-    var body: some View {
-        let language = preferences.language
-        DashboardView(
-            store: store,
-            launchAtLogin: launchAtLogin,
-            usageDisplayMode: $preferences.usageDisplayMode,
-            refreshInterval: $preferences.refreshInterval,
-            availableUpdateVersion: updateController.availableVersion,
-            isCheckingForUpdates: updateController.isChecking,
-            checkForUpdates: updateController.checkForUpdates,
-            openSettings: openSettings,
-            providerOrder: preferences.providerOrder
+/// Sizes the popover strictly to the active route so incoming and outgoing
+/// views cross-fade in place while NSPopover smoothly animates its frame.
+private struct PanelRouteLayout: Layout {
+    let activeRoute: MenuBarPanelRoute
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        guard let active = subviews.first(where: {
+            $0[RouteIDKey.self] == activeRoute
+        }) ?? subviews.last else {
+            return .zero
+        }
+        let width = active[RouteIDKey.self]?.width ?? proposal.width
+        let measured = active.sizeThatFits(
+            ProposedViewSize(width: width, height: nil)
         )
-        .environment(\.locale, language.resolvedLocale)
-        .id(language)
+        return CGSize(
+            width: width ?? ceil(measured.width),
+            height: ceil(measured.height)
+        )
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        for subview in subviews {
+            let width = subview[RouteIDKey.self]?.width ?? bounds.width
+            let measured = subview.sizeThatFits(
+                ProposedViewSize(width: width, height: nil)
+            )
+            subview.place(
+                at: CGPoint(x: bounds.midX, y: bounds.minY),
+                anchor: .top,
+                proposal: ProposedViewSize(
+                    width: width,
+                    height: ceil(measured.height)
+                )
+            )
+        }
     }
 }
 
-private struct SettingsRootView: View {
+private struct MenuBarPanelRootView: View {
+    @Bindable var panelState: MenuBarPanelState
     let store: UsageStore
     @Bindable var preferences: AppPreferences
     @Bindable var launchAtLogin: LaunchAtLoginController
     @Bindable var updateController: UpdateController
+    let openSettings: @MainActor () -> Void
     let showDashboard: @MainActor () -> Void
+
+    @State private var now = Date()
 
     var body: some View {
         let language = preferences.language
-        SettingsView(
-            store: store,
-            preferences: preferences,
-            launchAtLogin: launchAtLogin,
-            updateController: updateController,
-            showDashboard: showDashboard
-        )
+        PanelRouteLayout(activeRoute: panelState.route) {
+            if panelState.route == .dashboard {
+                DashboardView(
+                    store: store,
+                    launchAtLogin: launchAtLogin,
+                    usageDisplayMode: $preferences.usageDisplayMode,
+                    refreshInterval: $preferences.refreshInterval,
+                    availableUpdateVersion: updateController.availableVersion,
+                    isCheckingForUpdates: updateController.isChecking,
+                    checkForUpdates: updateController.checkForUpdates,
+                    openSettings: openSettings,
+                    providerOrder: preferences.providerOrder,
+                    now: now
+                )
+                .layoutValue(key: RouteIDKey.self, value: .dashboard)
+                .transition(.opacity)
+            }
+
+            if panelState.route == .settings {
+                SettingsView(
+                    store: store,
+                    preferences: preferences,
+                    launchAtLogin: launchAtLogin,
+                    updateController: updateController,
+                    showDashboard: showDashboard
+                )
+                .layoutValue(key: RouteIDKey.self, value: .settings)
+                .transition(.opacity)
+            }
+        }
+        .clipped()
         .environment(\.locale, language.resolvedLocale)
         .id(language)
+        .task(id: panelState.isPresented) {
+            guard panelState.isPresented else { return }
+            now = Date()
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .seconds(60))
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled else { return }
+                now = Date()
+            }
+        }
     }
 }

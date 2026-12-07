@@ -8,7 +8,7 @@ struct SettingsView: View {
     @Bindable var updateController: UpdateController
     var showDashboard: @MainActor () -> Void = {}
 
-    @State private var rowFrames: [ProviderID: CGRect] = [:]
+    @State private var rowFrames = ProviderRowFrameStore()
     @State private var draggingProvider: ProviderID?
 
     var body: some View {
@@ -25,6 +25,10 @@ struct SettingsView: View {
         .onAppear {
             store.setTrackedProviders(preferences.trackedProviderIDs)
             store.setRefreshInterval(preferences.refreshInterval)
+        }
+        .task {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
             launchAtLogin.synchronize()
         }
         .onChange(of: preferences.refreshInterval) { _, interval in
@@ -135,7 +139,7 @@ struct SettingsView: View {
                         )
                     },
                     isDragging: draggingProvider == descriptor.id,
-                    reportFrame: { rowFrames[descriptor.id] = $0 },
+                    reportFrame: { rowFrames.frames[descriptor.id] = $0 },
                     dragChanged: { handleDrag(of: descriptor.id, at: $0) },
                     dragEnded: { draggingProvider = nil },
                     move: { offset in
@@ -164,7 +168,7 @@ struct SettingsView: View {
             of: provider,
             at: point.y,
             order: preferences.providerOrder,
-            frames: rowFrames
+            frames: rowFrames.frames
         ) else { return }
         withAnimation(.snappy(duration: 0.2)) {
             preferences.moveProvider(provider, to: target)
@@ -260,6 +264,12 @@ struct SettingsView: View {
                         .controlSize(.small)
                 }
             }
+
+            Text("AI Usage \(AppVersion.displayText)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .help(AppVersion.detailedText)
 
             Spacer()
 
@@ -488,6 +498,11 @@ private struct ProviderSettingsRow: View {
             isSelected: isSelected
         )
     }
+}
+
+@MainActor
+private final class ProviderRowFrameStore {
+    var frames: [ProviderID: CGRect] = [:]
 }
 
 /// Where a dragged provider row belongs.
