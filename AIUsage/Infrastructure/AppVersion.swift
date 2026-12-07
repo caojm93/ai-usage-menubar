@@ -9,7 +9,7 @@ enum AppVersion {
            !value.isEmpty {
             return value
         }
-        return "0.5.0"
+        return "0.5.1"
     }
 
     static var buildNumber: String? {
