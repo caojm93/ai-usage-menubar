@@ -87,6 +87,10 @@ struct DashboardView: View {
                 .help(L10n.tr(isRefreshing ? "Refreshing usage" : "Refresh now"))
                 .disabled(isRefreshing)
 
+                Color(nsColor: .separatorColor)
+                    .opacity(0.35)
+                    .frame(width: 0.5, height: 14)
+
                 Button(action: openSettings) {
                     SettingsButtonLabel()
                 }
@@ -121,11 +125,19 @@ struct DashboardView: View {
 }
 
 struct SettingsButtonLabel: View {
+    @State private var isHovered = false
+
     var body: some View {
         Image(systemName: "gearshape")
             .font(.system(size: RefreshButtonLabel.symbolSize, weight: .medium))
+            .foregroundStyle(isHovered ? .primary : .secondary)
             .frame(width: RefreshButtonLabel.size, height: RefreshButtonLabel.size)
+            .background(
+                Circle()
+                    .fill(.primary.opacity(isHovered ? 0.08 : 0))
+            )
             .contentShape(Circle())
+            .onHover { isHovered = $0 }
     }
 }
 
@@ -134,6 +146,7 @@ struct RefreshButtonLabel: View {
     static let symbolSize: CGFloat = 14
 
     let isRefreshing: Bool
+    @State private var isHovered = false
 
     var body: some View {
         ZStack {
@@ -145,8 +158,14 @@ struct RefreshButtonLabel: View {
             }
         }
         .font(.system(size: Self.symbolSize, weight: .medium))
+        .foregroundStyle(isHovered && !isRefreshing ? .primary : .secondary)
         .frame(width: Self.size, height: Self.size)
+        .background(
+            Circle()
+                .fill(.primary.opacity(isHovered && !isRefreshing ? 0.08 : 0))
+        )
         .contentShape(Circle())
+        .onHover { isHovered = $0 }
         .accessibilityLabel(L10n.tr(isRefreshing ? "Refreshing usage" : "Refresh now"))
     }
 }
@@ -200,33 +219,22 @@ struct DashboardContentView: View {
     }
 
     private var header: some View {
-        HStack {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(L10n.tr("AI Usage"))
-                    .font(.headline.weight(.semibold))
-                Text(AppVersion.displayText)
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.tertiary)
-                    .monospacedDigit()
-                    .help(AppVersion.detailedText)
-            }
+        HStack(alignment: .center) {
+            Text(L10n.tr("AI Usage"))
+                .font(.headline.weight(.semibold))
+
             Spacer()
-            Picker(L10n.tr("Numbers"), selection: $usageDisplayMode) {
-                ForEach(UsageDisplayMode.allCases) { mode in
-                    Text(mode.title)
-                        .tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.small)
-            .frame(width: 112)
-            .accessibilityLabel(L10n.tr("Usage numbers"))
-            .accessibilityHint(
-                L10n.tr("Choose whether percentages show usage left or used")
-            )
+
+            Text(AppVersion.displayText)
+                .font(.system(size: 10.5, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(.primary.opacity(0.06), in: Capsule())
+                .help(AppVersion.detailedText)
         }
         .padding(.horizontal, 4)
-        .frame(height: 28)
+        .frame(height: 26)
     }
 }
