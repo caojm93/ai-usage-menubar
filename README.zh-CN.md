@@ -120,7 +120,7 @@ cd ai-usage-menubar
 ./scripts/install.sh
 ```
 
-该脚本会自动编译 Release 版本，安装到 `~/Applications/AI Usage.app` 并立即启动（AI Usage 常驻于菜单栏，不占用程序坞图标）。如需开发调试，可直接打开 `AIUsage.xcodeproj` 并运行 `AIUsage` Scheme。
+该脚本会自动编译 Release 版本、关闭旧进程、清理临时构建产物，安装到 `/Applications/AI Usage.app` 并立即启动（AI Usage 常驻于菜单栏，不占用程序坞图标）。如需开发调试，可直接打开 `AIUsage.xcodeproj` 并运行 `AIUsage` Scheme。
 
 > 如需下载上游英文原版签名安装包，也可前往上游 Releases 下载 [AI-Usage.dmg](https://github.com/burakgon/ai-usage-menubar/releases/latest/download/AI-Usage.dmg)。
 
