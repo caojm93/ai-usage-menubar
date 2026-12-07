@@ -1,5 +1,6 @@
 import Foundation
 import os
+import SwiftUI
 
 enum AppLanguage: String, CaseIterable, Codable, Identifiable, Sendable {
     case system
@@ -57,6 +58,17 @@ enum AppLanguage: String, CaseIterable, Codable, Identifiable, Sendable {
             forPreferences: preferredLanguages
         ).first
         return matched == "zh-Hans" ? .simplifiedChinese : .english
+    }
+}
+
+private struct AppLanguageEnvironmentKey: EnvironmentKey {
+    static let defaultValue: AppLanguage = .system
+}
+
+extension EnvironmentValues {
+    var appLanguage: AppLanguage {
+        get { self[AppLanguageEnvironmentKey.self] }
+        set { self[AppLanguageEnvironmentKey.self] = newValue }
     }
 }
 

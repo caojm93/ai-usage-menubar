@@ -2,16 +2,18 @@ import AppKit
 import SwiftUI
 
 struct SettingsView: View {
+    @Environment(\.appLanguage) private var appLanguage
     @Bindable var store: UsageStore
     @Bindable var preferences: AppPreferences
     @Bindable var launchAtLogin: LaunchAtLoginController
     @Bindable var updateController: UpdateController
     var showDashboard: @MainActor () -> Void = {}
 
-    @State private var rowFrames: [ProviderID: CGRect] = [:]
+    @State private var rowFrames = ProviderRowFrameStore()
     @State private var draggingProvider: ProviderID?
 
     var body: some View {
+        let _ = appLanguage
         GlassEffectContainer(spacing: 10) {
             VStack(alignment: .leading, spacing: 16) {
                 header
@@ -25,6 +27,10 @@ struct SettingsView: View {
         .onAppear {
             store.setTrackedProviders(preferences.trackedProviderIDs)
             store.setRefreshInterval(preferences.refreshInterval)
+        }
+        .task {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
             launchAtLogin.synchronize()
         }
         .onChange(of: preferences.refreshInterval) { _, interval in
@@ -135,7 +141,7 @@ struct SettingsView: View {
                         )
                     },
                     isDragging: draggingProvider == descriptor.id,
-                    reportFrame: { rowFrames[descriptor.id] = $0 },
+                    reportFrame: { rowFrames.frames[descriptor.id] = $0 },
                     dragChanged: { handleDrag(of: descriptor.id, at: $0) },
                     dragEnded: { draggingProvider = nil },
                     move: { offset in
@@ -164,7 +170,7 @@ struct SettingsView: View {
             of: provider,
             at: point.y,
             order: preferences.providerOrder,
-            frames: rowFrames
+            frames: rowFrames.frames
         ) else { return }
         withAnimation(.snappy(duration: 0.2)) {
             preferences.moveProvider(provider, to: target)
@@ -261,6 +267,12 @@ struct SettingsView: View {
                 }
             }
 
+            Text("AI Usage \(AppVersion.displayText)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .help(AppVersion.detailedText)
+
             Spacer()
 
             Button(L10n.tr("Quit AI Usage")) {
@@ -288,7 +300,10 @@ struct SettingsView: View {
 }
 
 private struct ProviderSettingsHeader: View {
+    @Environment(\.appLanguage) private var appLanguage
+
     var body: some View {
+        let _ = appLanguage
         HStack(spacing: 10) {
             Text(L10n.tr("Provider"))
                 .frame(width: 130, alignment: .leading)
@@ -305,6 +320,7 @@ private struct ProviderSettingsHeader: View {
 }
 
 private struct ProviderSettingsRow: View {
+    @Environment(\.appLanguage) private var appLanguage
     let descriptor: ProviderDescriptor
     let state: ProviderState?
     let isTracking: Bool
@@ -322,6 +338,7 @@ private struct ProviderSettingsRow: View {
     let rowsSpace: String
 
     var body: some View {
+        let _ = appLanguage
         HStack(alignment: .center, spacing: 10) {
             HStack(spacing: 8) {
                 ProviderIcon(provider: descriptor.id, size: 22)
@@ -490,6 +507,11 @@ private struct ProviderSettingsRow: View {
     }
 }
 
+@MainActor
+private final class ProviderRowFrameStore {
+    var frames: [ProviderID: CGRect] = [:]
+}
+
 /// Where a dragged provider row belongs.
 enum ProviderRowDrag {
     /// The provider whose place the dragged row takes, or `nil` to stay.
@@ -582,9 +604,11 @@ struct WrappingHStack: Layout {
 }
 
 private struct ProviderStatusView: View {
+    @Environment(\.appLanguage) private var appLanguage
     let state: ProviderState?
 
     var body: some View {
+        let _ = appLanguage
         let presentation = ProviderStatusPresentation(state: state)
 
         Label(presentation.text, systemImage: presentation.systemImage)

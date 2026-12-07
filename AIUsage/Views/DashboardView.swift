@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct DashboardView: View {
+    @Environment(\.appLanguage) private var appLanguage
     @Bindable var store: UsageStore
     @Bindable var launchAtLogin: LaunchAtLoginController
     @Binding var usageDisplayMode: UsageDisplayMode
@@ -11,15 +12,18 @@ struct DashboardView: View {
     var checkForUpdates: @MainActor () -> Void = {}
     var openSettings: @MainActor () -> Void = {}
     var providerOrder: [ProviderID] = ProviderID.allCases
+    var now: Date? = nil
 
     var body: some View {
+        let _ = appLanguage
         // Keep the container on the footer only. One spanning the scroll view
         // lets the provider cards' glass escape the scroll clip and draw over
         // the header and footer.
         DashboardContentView(
             store: store,
             usageDisplayMode: $usageDisplayMode,
-            providerOrder: providerOrder
+            providerOrder: providerOrder,
+            now: now
         )
         .safeAreaBar(edge: .bottom, spacing: 0) {
             GlassEffectContainer(spacing: 10) {
@@ -30,7 +34,6 @@ struct DashboardView: View {
         .onAppear {
             store.setRefreshInterval(refreshInterval)
             store.start()
-            launchAtLogin.synchronize()
         }
         .onChange(of: refreshInterval) { _, interval in
             store.setRefreshInterval(interval)
@@ -149,11 +152,14 @@ struct RefreshButtonLabel: View {
 }
 
 struct DashboardContentView: View {
+    @Environment(\.appLanguage) private var appLanguage
     @Bindable var store: UsageStore
     @Binding var usageDisplayMode: UsageDisplayMode
     var providerOrder: [ProviderID] = ProviderID.allCases
+    var now: Date? = nil
 
     var body: some View {
+        let _ = appLanguage
         VStack(spacing: 8) {
             header
             providerRows
@@ -181,7 +187,8 @@ struct DashboardContentView: View {
                 if let state = store.states[provider] {
                     ProviderSectionView(
                         state: state,
-                        displayMode: usageDisplayMode
+                        displayMode: usageDisplayMode,
+                        now: now
                     )
                 }
             }
@@ -194,8 +201,15 @@ struct DashboardContentView: View {
 
     private var header: some View {
         HStack {
-            Text(L10n.tr("AI Usage"))
-                .font(.headline.weight(.semibold))
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(L10n.tr("AI Usage"))
+                    .font(.headline.weight(.semibold))
+                Text(AppVersion.displayText)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.tertiary)
+                    .monospacedDigit()
+                    .help(AppVersion.detailedText)
+            }
             Spacer()
             Picker(L10n.tr("Numbers"), selection: $usageDisplayMode) {
                 ForEach(UsageDisplayMode.allCases) { mode in
