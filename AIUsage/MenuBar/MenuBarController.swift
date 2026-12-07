@@ -293,8 +293,8 @@ enum MenuBarPanelRoute: Equatable, Sendable {
 @MainActor
 @Observable
 private final class MenuBarPanelState {
-    var route: MenuBarPanelRoute = .dashboard
     var isPresented = false
+    var contentOpacity: Double = 1
 }
 
 @MainActor
@@ -310,6 +310,9 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
     private var popover: NSPopover?
     private var hostingController: NSHostingController<MenuBarPanelRootView>?
     private let panelState = MenuBarPanelState()
+    private var panelRoute: MenuBarPanelRoute = .dashboard
+    private var transitionGeneration = 0
+    private var fadeInTask: Task<Void, Never>?
     private var isStarted = false
     private var toggleGate = PanelToggleGate()
 
@@ -385,15 +388,9 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         showPanel(route: .dashboard)
     }
 
-    private func ensurePopover(
-        initialRoute: MenuBarPanelRoute
-    ) -> (NSPopover, NSHostingController<MenuBarPanelRootView>) {
-        if let popover, let hostingController {
-            return (popover, hostingController)
-        }
-
-        panelState.route = initialRoute
-        let rootView = MenuBarPanelRootView(
+    private func makeRootView(route: MenuBarPanelRoute) -> MenuBarPanelRootView {
+        MenuBarPanelRootView(
+            route: route,
             panelState: panelState,
             store: store,
             preferences: preferences,
@@ -406,12 +403,24 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
                 self?.showDashboard()
             }
         )
-        let hostingController = NSHostingController(rootView: rootView)
+    }
+
+    private func ensurePopover(
+        initialRoute: MenuBarPanelRoute
+    ) -> (NSPopover, NSHostingController<MenuBarPanelRootView>) {
+        if let popover, let hostingController {
+            return (popover, hostingController)
+        }
+
+        panelRoute = initialRoute
+        let hostingController = NSHostingController(
+            rootView: makeRootView(route: initialRoute)
+        )
         hostingController.sizingOptions = [.preferredContentSize]
 
         let popover = NSPopover()
         popover.behavior = .transient
-        popover.animates = true
+        popover.animates = false
         popover.delegate = self
         popover.contentViewController = hostingController
 
@@ -425,15 +434,23 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
 
         let (popover, hostingController) = ensurePopover(initialRoute: route)
         if popover.isShown {
-            guard panelState.route != route else { return }
-            transition(to: route)
+            guard panelRoute != route else { return }
+            transition(to: route, in: popover, hostingController: hostingController)
             return
         }
 
-        if panelState.route != route {
-            panelState.route = route
-        }
+        fadeInTask?.cancel()
+        fadeInTask = nil
+        transitionGeneration += 1
+        popover.animates = false
+        hostingController.sizingOptions = [.preferredContentSize]
+        panelState.contentOpacity = 1
         panelState.isPresented = true
+
+        if panelRoute != route {
+            panelRoute = route
+            hostingController.rootView = makeRootView(route: route)
+        }
 
         let targetSize: NSSize
         let preferred = hostingController.preferredContentSize
@@ -465,13 +482,60 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         popover.contentViewController?.view.window?.makeKey()
     }
 
-    private func transition(to route: MenuBarPanelRoute) {
+    private func transition(
+        to route: MenuBarPanelRoute,
+        in popover: NSPopover,
+        hostingController: NSHostingController<MenuBarPanelRootView>
+    ) {
+        fadeInTask?.cancel()
+        fadeInTask = nil
+        transitionGeneration += 1
+        let generation = transitionGeneration
+
+        // Freeze SwiftUI-driven resizing while AppKit expands both axes in a
+        // single unified animation, then fade the new view in.
+        hostingController.sizingOptions = []
+        panelState.contentOpacity = 0
+        panelRoute = route
+        hostingController.rootView = makeRootView(route: route)
+
+        let measured = hostingController.sizeThatFits(
+            in: NSSize(
+                width: route.width,
+                height: .greatestFiniteMagnitude
+            )
+        )
+        let targetSize = NSSize(
+            width: route.width,
+            height: ceil(measured.height)
+        )
+
+        popover.animates = true
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.22
+            context.duration = 0.20
             context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            context.allowsImplicitAnimation = true
-            withAnimation(.easeInOut(duration: 0.22)) {
-                panelState.route = route
+            popover.contentSize = targetSize
+        } completionHandler: { [weak self] in
+            Task { @MainActor in
+                guard let self, self.transitionGeneration == generation else {
+                    return
+                }
+                self.popover?.animates = false
+                self.hostingController?.preferredContentSize = targetSize
+                self.hostingController?.sizingOptions = [.preferredContentSize]
+            }
+        }
+
+        fadeInTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(90))
+            guard !Task.isCancelled,
+                  let self,
+                  self.transitionGeneration == generation,
+                  self.popover?.isShown == true else {
+                return
+            }
+            withAnimation(.easeOut(duration: 0.16)) {
+                self.panelState.contentOpacity = 1
             }
         }
     }
@@ -481,10 +545,17 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
               closedPopover === popover else {
             return
         }
+        fadeInTask?.cancel()
+        fadeInTask = nil
+        transitionGeneration += 1
         toggleGate.panelDidClose()
         panelState.isPresented = false
-        if panelState.route != .dashboard {
-            panelState.route = .dashboard
+        panelState.contentOpacity = 1
+        popover?.animates = false
+        hostingController?.sizingOptions = [.preferredContentSize]
+        if panelRoute != .dashboard {
+            panelRoute = .dashboard
+            hostingController?.rootView = makeRootView(route: .dashboard)
         }
         DispatchQueue.main.async { [weak self] in
             self?.toggleGate.clearSuppression()
@@ -492,8 +563,12 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
     }
 
     private func releasePanel() {
+        fadeInTask?.cancel()
+        fadeInTask = nil
+        transitionGeneration += 1
         panelState.isPresented = false
-        panelState.route = .dashboard
+        panelState.contentOpacity = 1
+        panelRoute = .dashboard
         popover?.delegate = nil
         popover?.contentViewController = nil
         popover = nil
@@ -567,59 +642,8 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
     }
 }
 
-private struct RouteIDKey: LayoutValueKey {
-    static let defaultValue: MenuBarPanelRoute? = nil
-}
-
-/// Sizes the popover strictly to the active route so incoming and outgoing
-/// views cross-fade in place while NSPopover smoothly animates its frame.
-private struct PanelRouteLayout: Layout {
-    let activeRoute: MenuBarPanelRoute
-
-    func sizeThatFits(
-        proposal: ProposedViewSize,
-        subviews: Subviews,
-        cache: inout ()
-    ) -> CGSize {
-        guard let active = subviews.first(where: {
-            $0[RouteIDKey.self] == activeRoute
-        }) ?? subviews.last else {
-            return .zero
-        }
-        let width = active[RouteIDKey.self]?.width ?? proposal.width
-        let measured = active.sizeThatFits(
-            ProposedViewSize(width: width, height: nil)
-        )
-        return CGSize(
-            width: width ?? ceil(measured.width),
-            height: ceil(measured.height)
-        )
-    }
-
-    func placeSubviews(
-        in bounds: CGRect,
-        proposal: ProposedViewSize,
-        subviews: Subviews,
-        cache: inout ()
-    ) {
-        for subview in subviews {
-            let width = subview[RouteIDKey.self]?.width ?? bounds.width
-            let measured = subview.sizeThatFits(
-                ProposedViewSize(width: width, height: nil)
-            )
-            subview.place(
-                at: CGPoint(x: bounds.midX, y: bounds.minY),
-                anchor: .top,
-                proposal: ProposedViewSize(
-                    width: width,
-                    height: ceil(measured.height)
-                )
-            )
-        }
-    }
-}
-
 private struct MenuBarPanelRootView: View {
+    let route: MenuBarPanelRoute
     @Bindable var panelState: MenuBarPanelState
     let store: UsageStore
     @Bindable var preferences: AppPreferences
@@ -632,8 +656,9 @@ private struct MenuBarPanelRootView: View {
 
     var body: some View {
         let language = preferences.language
-        PanelRouteLayout(activeRoute: panelState.route) {
-            if panelState.route == .dashboard {
+        Group {
+            switch route {
+            case .dashboard:
                 DashboardView(
                     store: store,
                     launchAtLogin: launchAtLogin,
@@ -646,11 +671,7 @@ private struct MenuBarPanelRootView: View {
                     providerOrder: preferences.providerOrder,
                     now: now
                 )
-                .layoutValue(key: RouteIDKey.self, value: .dashboard)
-                .transition(.opacity)
-            }
-
-            if panelState.route == .settings {
+            case .settings:
                 SettingsView(
                     store: store,
                     preferences: preferences,
@@ -658,10 +679,11 @@ private struct MenuBarPanelRootView: View {
                     updateController: updateController,
                     showDashboard: showDashboard
                 )
-                .layoutValue(key: RouteIDKey.self, value: .settings)
-                .transition(.opacity)
             }
         }
+        .frame(width: route.width, alignment: .top)
+        .opacity(panelState.contentOpacity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .clipped()
         .environment(\.locale, language.resolvedLocale)
         .id(language)
