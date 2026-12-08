@@ -58,6 +58,7 @@ final class UsageStore {
             CodexProvider(),
             CursorProvider(),
             AntigravityProvider(),
+            GeminiProvider(),
             CopilotProvider(),
             DevinProvider(),
             GrokProvider(),

@@ -443,6 +443,30 @@ enum L10n {
         "Z.ai is rate limited. Try again later.": "Z.ai 请求受限，请稍后再试。",
         "Z.ai quota response changed.": "Z.ai 配额响应格式已变更。",
         "Z.ai rejected the API key.": "Z.ai 拒绝了该 API 密钥。",
-        "Z.ai usage is unavailable.": "Z.ai 用量数据不可用。"
+        "Z.ai usage is unavailable.": "Z.ai 用量数据不可用。",
+
+        // Gemini Provider & Session Controls
+        "Import Login": "导入登录",
+        "Import Gemini login from Gemini.app or browser": "从 Gemini 客户端或浏览器导入登录会话",
+        "Paste Cookie": "粘贴 Cookie",
+        "Save Cookie header copied from gemini.google.com/usage": "保存从 gemini.google.com/usage 复制的 Cookie",
+        "Open gemini.google.com/usage": "打开 gemini.google.com/usage",
+        "Re-import local login": "重新导入本地登录",
+        "Paste Cookie from clipboard": "从剪贴板更新 Cookie",
+        "Clear saved login": "清除已保存登录",
+        "Gemini login options": "Gemini 登录选项",
+        "Imported from %@": "已从 %@ 导入",
+        "Cookie saved": "Cookie 已保存",
+        "No valid Google Cookie in clipboard": "剪贴板中未检测到有效的 Google Cookie",
+        "Invalid Gemini Cookie. Copy the Cookie header from gemini.google.com/usage.": "无效的 Gemini Cookie，请从 gemini.google.com/usage 复制 Cookie 请求头。",
+        "Not logged in to Gemini. Import your login or paste a Cookie in Settings.": "未登录 Gemini，请在“设置”中导入登录或粘贴 Cookie。",
+        "Gemini session expired. Import your login or paste a Cookie in Settings.": "Gemini 会话已过期，请在“设置”中重新导入登录或粘贴 Cookie。",
+        "Gemini session expired. Sign in at gemini.google.com/usage and try again.": "Gemini 会话已过期，请先在 gemini.google.com/usage 登录后重试。",
+        "No signed-in Gemini session found in Gemini.app or browsers.": "未在 Gemini 客户端或浏览器中找到已登录的会话。",
+        "Gemini is rate limited. Try again later.": "Gemini 请求受限，请稍后再试。",
+        "Google requires browser verification. Open gemini.google.com/usage in your browser, then refresh.": "Google 需要浏览器安全验证，请在浏览器打开 gemini.google.com/usage 完成验证后再刷新。",
+        "This Google account reports no Gemini usage limits.": "当前 Google 账号未返回 Gemini 用量限额。",
+        "Gemini usage response changed.": "Gemini 用量响应格式已变更。",
+        "Gemini could not be reached.": "无法连接 Gemini。"
     ]
 }

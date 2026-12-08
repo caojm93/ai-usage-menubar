@@ -5,6 +5,7 @@ enum ProviderID: String, CaseIterable, Codable, Identifiable, Sendable {
     case codex
     case cursor
     case antigravity
+    case gemini
     case copilot
     case devin
     case grok
@@ -21,6 +22,7 @@ enum ProviderID: String, CaseIterable, Codable, Identifiable, Sendable {
         case .codex: "Codex"
         case .cursor: "Cursor"
         case .antigravity: "Antigravity"
+        case .gemini: "Gemini"
         case .copilot: "GitHub Copilot"
         case .devin: "Devin"
         case .grok: "Grok"
@@ -37,6 +39,7 @@ enum ProviderID: String, CaseIterable, Codable, Identifiable, Sendable {
         case .codex: "ProviderCodex"
         case .cursor: "ProviderCursor"
         case .antigravity: "ProviderAntigravity"
+        case .gemini: "ProviderGemini"
         case .copilot: "ProviderCopilot"
         case .devin: "ProviderDevin"
         case .grok: "ProviderGrok"
@@ -71,6 +74,7 @@ enum ProviderID: String, CaseIterable, Codable, Identifiable, Sendable {
         case .codex: ["codex"]
         case .cursor: ["cursor"]
         case .antigravity: ["antigravity", "agy"]
+        case .gemini: ["gemini"]
         case .copilot: ["copilot", "github-copilot"]
         case .devin: ["devin"]
         case .grok: ["grok"]
@@ -101,6 +105,16 @@ enum ProviderID: String, CaseIterable, Codable, Identifiable, Sendable {
                 "/Applications/Antigravity.app",
                 "~/Applications/Antigravity.app",
                 "~/Library/Application Support/Antigravity"
+            ]
+        case .gemini:
+            [
+                "/Applications/Gemini.app",
+                "/Applications/Google Gemini.app",
+                "~/Applications/Gemini.app",
+                "~/Applications/Google Gemini.app",
+                "~/Library/Application Support/Google/Gemini",
+                "~/Library/Application Support/AI Usage/gemini-auth.json",
+                "~/.gemini"
             ]
         case .copilot:
             [
@@ -138,8 +152,8 @@ enum ProviderID: String, CaseIterable, Codable, Identifiable, Sendable {
         switch self {
         case .cursor: .totalUsage
         case .copilot, .kiro: .credits
-        case .claude, .codex, .antigravity, .devin, .grok, .zai, .commandCode,
-             .tokenHarbor: .weekly
+        case .claude, .codex, .antigravity, .gemini, .devin, .grok, .zai,
+             .commandCode, .tokenHarbor: .weekly
         }
     }
 }

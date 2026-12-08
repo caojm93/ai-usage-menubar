@@ -10,6 +10,7 @@ struct HTTPRequest: Sendable {
     let url: URL
     var headers: [String: String] = [:]
     var body: Data?
+    var followsRedirects: Bool = true
 }
 
 struct HTTPResponse: Sendable {
@@ -26,10 +27,32 @@ protocol HTTPClient: Sendable {
     func send(_ request: HTTPRequest) async throws -> HTTPResponse
 }
 
+private final class NoRedirectSessionDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest
+    ) async -> URLRequest? {
+        nil
+    }
+}
+
 actor URLSessionHTTPClient: HTTPClient {
     private let session: URLSession
+    private let noRedirectSession: URLSession
 
     init() {
+        let configuration = Self.makeConfiguration()
+        session = URLSession(configuration: configuration)
+        noRedirectSession = URLSession(
+            configuration: Self.makeConfiguration(),
+            delegate: NoRedirectSessionDelegate(),
+            delegateQueue: nil
+        )
+    }
+
+    private static func makeConfiguration() -> URLSessionConfiguration {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         configuration.urlCache = nil
@@ -37,7 +60,7 @@ actor URLSessionHTTPClient: HTTPClient {
         configuration.httpShouldSetCookies = false
         configuration.timeoutIntervalForRequest = 20
         configuration.timeoutIntervalForResource = 30
-        session = URLSession(configuration: configuration)
+        return configuration
     }
 
     func send(_ request: HTTPRequest) async throws -> HTTPResponse {
@@ -49,7 +72,8 @@ actor URLSessionHTTPClient: HTTPClient {
             urlRequest.setValue(value, forHTTPHeaderField: name)
         }
 
-        let (data, response) = try await session.data(for: urlRequest)
+        let targetSession = request.followsRedirects ? session : noRedirectSession
+        let (data, response) = try await targetSession.data(for: urlRequest)
         guard let httpResponse = response as? HTTPURLResponse else {
             throw ProviderFailure(.transient, "The server returned an invalid response.")
         }

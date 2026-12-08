@@ -473,6 +473,15 @@ final class VisualSnapshotTests: XCTestCase {
                 ],
                 fetchedAt: now
             ),
+            .gemini: ProviderSnapshot(
+                provider: .gemini,
+                planName: "Google AI Pro",
+                windows: [
+                    QuotaWindow(kind: .session, usedPercent: 18, resetsAt: nil),
+                    QuotaWindow(kind: .weekly, usedPercent: 12, resetsAt: nil)
+                ],
+                fetchedAt: now
+            ),
             .copilot: ProviderSnapshot(
                 provider: .copilot,
                 planName: "Individual Pro",

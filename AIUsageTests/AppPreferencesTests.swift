@@ -453,8 +453,8 @@ final class AppPreferencesTests: XCTestCase {
         XCTAssertEqual(
             firstUpdatedRun.trackedProviderIDs,
             [
-                .claude, .cursor, .antigravity, .copilot, .devin, .grok, .kiro, .zai,
-                .commandCode, .tokenHarbor
+                .claude, .cursor, .antigravity, .gemini, .copilot, .devin, .grok, .kiro,
+                .zai, .commandCode, .tokenHarbor
             ]
         )
 
@@ -502,7 +502,7 @@ final class AppPreferencesTests: XCTestCase {
         }
         XCTAssertEqual(
             AppPreferences(defaults: defaults).trackedProviderIDs,
-            [.claude, .codex, .kiro, .zai, .commandCode, .tokenHarbor]
+            [.claude, .codex, .gemini, .kiro, .zai, .commandCode, .tokenHarbor]
         )
     }
 
@@ -519,7 +519,7 @@ final class AppPreferencesTests: XCTestCase {
         let restored = AppPreferences(defaults: defaults)
         XCTAssertEqual(
             restored.trackedProviderIDs,
-            [.claude, .codex, .antigravity, .kiro, .zai, .commandCode, .tokenHarbor]
+            [.claude, .codex, .antigravity, .gemini, .kiro, .zai, .commandCode, .tokenHarbor]
         )
 
         restored.setTracking(false, for: .zai)
@@ -540,7 +540,7 @@ final class AppPreferencesTests: XCTestCase {
         let updated = AppPreferences(defaults: defaults)
         XCTAssertEqual(
             updated.trackedProviderIDs,
-            [.claude, .codex, .kiro, .commandCode, .tokenHarbor]
+            [.claude, .codex, .gemini, .kiro, .commandCode, .tokenHarbor]
         )
 
         updated.setTracking(false, for: .kiro)
@@ -562,13 +562,36 @@ final class AppPreferencesTests: XCTestCase {
         let updated = AppPreferences(defaults: defaults)
         XCTAssertEqual(
             updated.trackedProviderIDs,
-            [.claude, .codex, .commandCode, .tokenHarbor]
+            [.claude, .codex, .gemini, .commandCode, .tokenHarbor]
         )
 
         updated.setTracking(false, for: .tokenHarbor)
         let later = AppPreferences(defaults: defaults)
         XCTAssertFalse(later.isTracking(.tokenHarbor))
         XCTAssertTrue(later.isTracking(.commandCode))
+    }
+
+    @MainActor
+    func testGeminiIsSeededOnceForExistingInstallations() throws {
+        defaults.set(
+            try JSONEncoder().encode([ProviderID.claude, .antigravity]),
+            forKey: "trackedProviderIDs.v1"
+        )
+        defaults.set(true, forKey: "openUsageProvidersAdded.v1")
+        defaults.set(true, forKey: "seededProvidersRestored.v1")
+        defaults.set(true, forKey: "zaiProviderAdded.v1")
+        defaults.set(true, forKey: "kiroProviderAdded.v1")
+        defaults.set(true, forKey: "commandCodeProviderAdded.v1")
+        defaults.set(true, forKey: "tokenHarborProviderAdded.v1")
+
+        let updated = AppPreferences(defaults: defaults)
+        XCTAssertEqual(
+            updated.trackedProviderIDs,
+            [.claude, .antigravity, .gemini]
+        )
+
+        updated.setTracking(false, for: .gemini)
+        XCTAssertFalse(AppPreferences(defaults: defaults).isTracking(.gemini))
     }
 
     @MainActor

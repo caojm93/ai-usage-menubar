@@ -29,6 +29,7 @@ final class LoginShellEnvironment: @unchecked Sendable {
         "CLAUDE_CONFIG_DIR",
         "CODEX_HOME",
         "COMMAND_CODE_API_KEY",
+        "GEMINI_COOKIE",
         "KIRO_API_KEY",
         "PATH",
         "TOKENHARBOR_API_KEY",
@@ -133,6 +134,10 @@ struct SystemProviderAvailabilityChecker: ProviderAvailabilityChecking {
             return Set(ProviderID.allCases.filter { provider in
                 if provider.isDetectedByCredential {
                     return Self.hasCredential(for: provider)
+                }
+                if provider == .gemini,
+                   GeminiAuthStore.hasLocalInstallOrSessionIndicator() {
+                    return true
                 }
                 let descriptor = provider.descriptor
                 return descriptor.executableNames.contains {

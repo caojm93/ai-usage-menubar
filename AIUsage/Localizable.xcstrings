@@ -579,6 +579,23 @@
         }
       }
     },
+    "Clear saved login": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear saved login"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除已保存登录"
+          }
+        }
+      }
+    },
     "Codex could not be reached.": {
       "extractionState": "manual",
       "localizations": {
@@ -779,6 +796,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "已连接"
+          }
+        }
+      }
+    },
+    "Cookie saved": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cookie saved"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cookie 已保存"
           }
         }
       }
@@ -1225,6 +1259,108 @@
         }
       }
     },
+    "Gemini could not be reached.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gemini could not be reached."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法连接 Gemini。"
+          }
+        }
+      }
+    },
+    "Gemini is rate limited. Try again later.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gemini is rate limited. Try again later."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gemini 请求受限，请稍后再试。"
+          }
+        }
+      }
+    },
+    "Gemini login options": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gemini login options"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gemini 登录选项"
+          }
+        }
+      }
+    },
+    "Gemini session expired. Import your login or paste a Cookie in Settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gemini session expired. Import your login or paste a Cookie in Settings."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gemini 会话已过期，请在“设置”中重新导入登录或粘贴 Cookie。"
+          }
+        }
+      }
+    },
+    "Gemini session expired. Sign in at gemini.google.com/usage and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gemini session expired. Sign in at gemini.google.com/usage and try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gemini 会话已过期，请先在 gemini.google.com/usage 登录后重试。"
+          }
+        }
+      }
+    },
+    "Gemini usage response changed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gemini usage response changed."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gemini 用量响应格式已变更。"
+          }
+        }
+      }
+    },
     "General": {
       "extractionState": "manual",
       "localizations": {
@@ -1306,6 +1442,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Google 未公开此账号的配额，请打开 Antigravity 或运行 `agy` 以读取。"
+          }
+        }
+      }
+    },
+    "Google requires browser verification. Open gemini.google.com/usage in your browser, then refresh.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google requires browser verification. Open gemini.google.com/usage in your browser, then refresh."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google 需要浏览器安全验证，请在浏览器打开 gemini.google.com/usage 完成验证后再刷新。"
           }
         }
       }
@@ -1480,6 +1633,57 @@
         }
       }
     },
+    "Import Gemini login from Gemini.app or browser": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import Gemini login from Gemini.app or browser"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从 Gemini 客户端或浏览器导入登录会话"
+          }
+        }
+      }
+    },
+    "Import Login": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import Login"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入登录"
+          }
+        }
+      }
+    },
+    "Imported from %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Imported from %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已从 %@ 导入"
+          }
+        }
+      }
+    },
     "Invalid Command Code URL.": {
       "extractionState": "manual",
       "localizations": {
@@ -1493,6 +1697,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "无效的 Command Code 地址。"
+          }
+        }
+      }
+    },
+    "Invalid Gemini Cookie. Copy the Cookie header from gemini.google.com/usage.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid Gemini Cookie. Copy the Cookie header from gemini.google.com/usage."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无效的 Gemini Cookie，请从 gemini.google.com/usage 复制 Cookie 请求头。"
           }
         }
       }
@@ -1939,6 +2160,23 @@
         }
       }
     },
+    "No signed-in Gemini session found in Gemini.app or browsers.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No signed-in Gemini session found in Gemini.app or browsers."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未在 Gemini 客户端或浏览器中找到已登录的会话。"
+          }
+        }
+      }
+    },
     "No usage metrics returned": {
       "extractionState": "manual",
       "localizations": {
@@ -1952,6 +2190,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "未返回可用量指标"
+          }
+        }
+      }
+    },
+    "No valid Google Cookie in clipboard": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No valid Google Cookie in clipboard"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剪贴板中未检测到有效的 Google Cookie"
           }
         }
       }
@@ -1986,6 +2241,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "未登录"
+          }
+        }
+      }
+    },
+    "Not logged in to Gemini. Import your login or paste a Cookie in Settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not logged in to Gemini. Import your login or paste a Cookie in Settings."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未登录 Gemini，请在“设置”中导入登录或粘贴 Cookie。"
           }
         }
       }
@@ -2211,6 +2483,57 @@
         }
       }
     },
+    "Open gemini.google.com/usage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open gemini.google.com/usage"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开 gemini.google.com/usage"
+          }
+        }
+      }
+    },
+    "Paste Cookie": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paste Cookie"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "粘贴 Cookie"
+          }
+        }
+      }
+    },
+    "Paste Cookie from clipboard": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paste Cookie from clipboard"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从剪贴板更新 Cookie"
+          }
+        }
+      }
+    },
     "Plan %@": {
       "extractionState": "manual",
       "localizations": {
@@ -2292,6 +2615,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "请求受限"
+          }
+        }
+      }
+    },
+    "Re-import local login": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Re-import local login"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新导入本地登录"
           }
         }
       }
@@ -2428,6 +2768,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "重试倒计时"
+          }
+        }
+      }
+    },
+    "Save Cookie header copied from gemini.google.com/usage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Cookie header copied from gemini.google.com/usage"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存从 gemini.google.com/usage 复制的 Cookie"
           }
         }
       }
@@ -2734,6 +3091,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "当前 Claude 组织不允许 OAuth 登录，因此无法读取用量。"
+          }
+        }
+      }
+    },
+    "This Google account reports no Gemini usage limits.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Google account reports no Gemini usage limits."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前 Google 账号未返回 Gemini 用量限额。"
           }
         }
       }

@@ -104,6 +104,22 @@ struct SettingsView: View {
 
             Divider()
 
+            if descriptors.count > 9 {
+                ScrollView {
+                    providerRowsList(descriptors)
+                }
+                .frame(height: 416)
+                .scrollIndicators(.automatic)
+            } else {
+                providerRowsList(descriptors)
+            }
+        }
+    }
+
+    private func providerRowsList(
+        _ descriptors: [ProviderDescriptor]
+    ) -> some View {
+        VStack(spacing: 0) {
             ForEach(descriptors) { descriptor in
                 let availableItems = store.availableMenuBarItems(
                     for: descriptor.id
@@ -143,6 +159,9 @@ struct SettingsView: View {
                             item: item,
                             availableItems: availableItems
                         )
+                    },
+                    refreshProvider: {
+                        store.refreshNow()
                     },
                     isDragging: draggingProvider == descriptor.id,
                     reportFrame: { rowFrames.frames[descriptor.id] = $0 },
@@ -641,6 +660,7 @@ private struct ProviderSettingsRow: View {
     let setTracking: (Bool) -> Void
     let setVisible: (Bool) -> Void
     let setMetric: (MenuBarItemID, Bool) -> Void
+    let refreshProvider: () -> Void
     let isDragging: Bool
     let reportFrame: (CGRect) -> Void
     let dragChanged: (CGPoint) -> Void
@@ -764,9 +784,18 @@ private struct ProviderSettingsRow: View {
     @ViewBuilder
     private var menuBarMetrics: some View {
         if availableItems.isEmpty {
-            Text(emptyMetricsMessage)
-                .font(.caption)
-                .foregroundStyle(.tertiary)
+            if descriptor.id == .gemini,
+               isTracking,
+               state?.isRefreshing != true {
+                GeminiSessionControls(
+                    isCompactMenu: false,
+                    onSessionUpdated: refreshProvider
+                )
+            } else {
+                Text(emptyMetricsMessage)
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
         } else {
             WrappingHStack(spacing: 6, lineSpacing: 5) {
                 ForEach(availableItems) { item in
@@ -782,6 +811,13 @@ private struct ProviderSettingsRow: View {
                     ) {
                         setMetric(item, !isSelected)
                     }
+                }
+
+                if descriptor.id == .gemini {
+                    GeminiSessionControls(
+                        isCompactMenu: true,
+                        onSessionUpdated: refreshProvider
+                    )
                 }
             }
         }
@@ -814,6 +850,228 @@ private struct ProviderSettingsRow: View {
             provider: descriptor.displayName,
             isSelected: isSelected
         )
+    }
+}
+
+private struct GeminiSessionControls: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appLanguage) private var appLanguage
+    let isCompactMenu: Bool
+    let onSessionUpdated: () -> Void
+
+    @State private var isImporting = false
+    @State private var feedbackText: String?
+    @State private var feedbackIsError = false
+
+    private static let usagePageURL = URL(
+        string: "https://gemini.google.com/usage"
+    )!
+
+    var body: some View {
+        let _ = appLanguage
+        if isCompactMenu {
+            compactMenu
+        } else {
+            inlineSetupRow
+        }
+    }
+
+    private var inlineSetupRow: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 5) {
+                GeminiActionChip(
+                    title: L10n.tr("Import Login"),
+                    systemImage: "arrow.down.circle",
+                    isLoading: isImporting,
+                    helpText: L10n.tr("Import Gemini login from Gemini.app or browser")
+                ) {
+                    runInteractiveImport()
+                }
+                .disabled(isImporting)
+
+                GeminiActionChip(
+                    title: L10n.tr("Paste Cookie"),
+                    systemImage: "doc.on.clipboard",
+                    isLoading: false,
+                    helpText: L10n.tr("Save Cookie header copied from gemini.google.com/usage")
+                ) {
+                    pasteCookieFromClipboard()
+                }
+                .disabled(isImporting)
+
+                Button {
+                    NSWorkspace.shared.open(Self.usagePageURL)
+                } label: {
+                    Image(systemName: "safari")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 20)
+                        .background(
+                            Capsule()
+                                .fill(.primary.opacity(colorScheme == .dark ? 0.09 : 0.05))
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(.primary.opacity(0.13), lineWidth: 0.5)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help(L10n.tr("Open gemini.google.com/usage"))
+            }
+
+            if let feedbackText {
+                Text(feedbackText)
+                    .font(.caption2)
+                    .foregroundStyle(feedbackIsError ? .orange : .green)
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    private var compactMenu: some View {
+        Menu {
+            Button {
+                runInteractiveImport()
+            } label: {
+                Label(
+                    L10n.tr("Re-import local login"),
+                    systemImage: "arrow.down.circle"
+                )
+            }
+
+            Button {
+                pasteCookieFromClipboard()
+            } label: {
+                Label(
+                    L10n.tr("Paste Cookie from clipboard"),
+                    systemImage: "doc.on.clipboard"
+                )
+            }
+
+            Button {
+                NSWorkspace.shared.open(Self.usagePageURL)
+            } label: {
+                Label(
+                    L10n.tr("Open gemini.google.com/usage"),
+                    systemImage: "safari"
+                )
+            }
+
+            if GeminiAuthStore().loadSavedSession() != nil {
+                Divider()
+                Button(role: .destructive) {
+                    GeminiAuthStore().clearSavedSession()
+                    onSessionUpdated()
+                } label: {
+                    Label(
+                        L10n.tr("Clear saved login"),
+                        systemImage: "trash"
+                    )
+                }
+            }
+        } label: {
+            Image(systemName: "key")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+        .background(
+            Capsule()
+                .fill(.primary.opacity(colorScheme == .dark ? 0.09 : 0.05))
+        )
+        .overlay(
+            Capsule()
+                .strokeBorder(.primary.opacity(0.13), lineWidth: 0.5)
+        )
+        .help(L10n.tr("Gemini login options"))
+        .accessibilityLabel(L10n.tr("Gemini login options"))
+    }
+
+    private func runInteractiveImport() {
+        guard !isImporting else { return }
+        isImporting = true
+        feedbackText = nil
+
+        Task { @MainActor in
+            defer { isImporting = false }
+            do {
+                let source = try await GeminiProvider.importInteractiveLogin()
+                feedbackIsError = false
+                feedbackText = L10n.format("Imported from %@", source)
+                onSessionUpdated()
+            } catch let failure as ProviderFailure {
+                feedbackIsError = true
+                feedbackText = failure.localizedMessage
+            } catch {
+                feedbackIsError = true
+                feedbackText = L10n.tr("No signed-in Gemini session found in Gemini.app or browsers.")
+            }
+        }
+    }
+
+    private func pasteCookieFromClipboard() {
+        let raw = NSPasteboard.general.string(forType: .string) ?? ""
+        do {
+            try GeminiAuthStore().saveManualCookie(raw)
+            feedbackIsError = false
+            feedbackText = L10n.tr("Cookie saved")
+            onSessionUpdated()
+        } catch {
+            feedbackIsError = true
+            feedbackText = L10n.tr("No valid Google Cookie in clipboard")
+        }
+    }
+}
+
+private struct GeminiActionChip: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let title: String
+    let systemImage: String
+    let isLoading: Bool
+    let helpText: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                if isLoading {
+                    ProgressView()
+                        .controlSize(.mini)
+                } else {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 10, weight: .semibold))
+                }
+                Text(title)
+                    .font(.system(size: 11, weight: .medium))
+            }
+            .foregroundStyle(isHovered ? .primary : .secondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2.5)
+            .background(
+                Capsule()
+                    .fill(
+                        .primary.opacity(
+                            isHovered
+                                ? (colorScheme == .dark ? 0.16 : 0.10)
+                                : (colorScheme == .dark ? 0.09 : 0.05)
+                        )
+                    )
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(.primary.opacity(isHovered ? 0.22 : 0.14), lineWidth: 0.75)
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help(helpText)
     }
 }
 

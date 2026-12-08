@@ -59,6 +59,7 @@ AI 编程代理在额度耗尽时会中途停止任务。**AI Usage** 让所有�
 | **Codex** | 会话、每周与 Spark 额度，积分（Credits），已累积重置次数 | Codex 的 ChatGPT 登录凭据 |
 | **Cursor** | 总用量、自动模式与 API 用量，按需消费金额 | Cursor CLI 登录（`agent login`），或 Cursor 3.27 之前的编辑器登录 |
 | **Antigravity** | Gemini 会话与每周额度、Argon 每周额度、Claude 池额度 | Antigravity 的 Google 登录凭据，或正在运行的桌面应用 / `agy` CLI |
+| **Gemini** | 独立的 Gemini 5 小时会话与每周算力额度、套餐等级与重置时间（与 Antigravity 独立） | Gemini Mac 客户端 / 本地浏览器已登录会话（支持一键导入或粘贴 Cookie） |
 | **GitHub Copilot** | 积分、对话与代码补全额度 | Copilot 编辑器登录或 GitHub CLI（`gh`） |
 | **Devin** | 每日与每周配额 | Devin 登录凭据 |
 | **Grok** | 每周配额 | Grok CLI 登录凭据 |
