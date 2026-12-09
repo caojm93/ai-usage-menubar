@@ -41,7 +41,11 @@ actor GeminiProvider: UsageProvider {
 
         var sawSignedOut = false
         var lastTransientFailure: ProviderFailure?
+        var lastDataFailure: ProviderFailure?
 
+        // Keep trying every cookie candidate: one stale or partial cookie
+        // (wrong account, missing pools, rejected query) must not hide a
+        // working session from another browser or Gemini.app.
         for candidate in candidates {
             switch await client.fetchUsage(cookieHeader: candidate.cookieHeader, now: now) {
             case .success(let snapshot):
@@ -73,16 +77,15 @@ actor GeminiProvider: UsageProvider {
                 )
 
             case .noQuotaWindows:
-                throw ProviderFailure(
+                lastDataFailure = ProviderFailure(
                     .transient,
                     "This Google account reports no Gemini usage limits."
                 )
+                continue
 
-            case .invalidResponse:
-                throw ProviderFailure(
-                    .invalidResponse,
-                    "Gemini usage response changed."
-                )
+            case .invalidResponse(let detail):
+                lastDataFailure = Self.invalidResponseFailure(detail)
+                continue
 
             case .unavailable:
                 lastTransientFailure = ProviderFailure(
@@ -93,6 +96,9 @@ actor GeminiProvider: UsageProvider {
             }
         }
 
+        if let lastDataFailure {
+            throw lastDataFailure
+        }
         if let lastTransientFailure {
             throw lastTransientFailure
         }
@@ -163,17 +169,16 @@ actor GeminiProvider: UsageProvider {
                         retryAt: retryAt
                     )
 
-                case .invalidResponse:
-                    lastFailure = ProviderFailure(
-                        .invalidResponse,
-                        "Gemini usage response changed."
-                    )
+                case .invalidResponse(let detail):
+                    lastFailure = GeminiProvider.invalidResponseFailure(detail)
 
                 case .unavailable:
-                    lastFailure = ProviderFailure(
-                        .transient,
-                        "Gemini could not be reached."
-                    )
+                    if lastFailure == nil {
+                        lastFailure = ProviderFailure(
+                            .transient,
+                            "Gemini could not be reached."
+                        )
+                    }
                 }
             }
 
@@ -191,5 +196,18 @@ actor GeminiProvider: UsageProvider {
                 "No signed-in Gemini session found in Gemini.app or browsers."
             )
         }.value
+    }
+
+    /// `detail` (e.g. `HTTP 400`, `GraphQL: …`) is appended so a screenshot
+    /// of the error tells exactly what Google answered.
+    static func invalidResponseFailure(_ detail: String) -> ProviderFailure {
+        let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return ProviderFailure(.invalidResponse, "Gemini usage response changed.")
+        }
+        return ProviderFailure(
+            .invalidResponse,
+            "Gemini usage response changed (\(trimmed))."
+        )
     }
 }

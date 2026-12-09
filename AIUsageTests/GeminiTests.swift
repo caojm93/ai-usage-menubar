@@ -199,15 +199,112 @@ final class GeminiTests: XCTestCase {
         )
     }
 
+    func testMapperMergesChunkedPayloadAndTreatsOmittedPercentageAsZero() {
+        let chunked = #"""
+        )]}'
+        [
+          {"data":{"viewer":{"rpcs":{"unrelatedUpsell":{}}}}},
+          {"data":{"viewer":{"rpcs":{"getUsageInfo":{"subscriptionTier":"TIER1","pools":[
+            {"poolType":"GXU_FIVE_HOURLY","gxu":{"windowRefreshesAt":"2027-01-15T05:43:53Z"}}
+          ]}}}}}
+        ]
+        """#
+        let parsed = GeminiUsageMapper.parse(Data(chunked.utf8), now: now)
+        guard case .snapshot(let snapshot) = parsed else {
+            XCTFail("Expected snapshot, got \(parsed)")
+            return
+        }
+        XCTAssertEqual(snapshot.planName, "Google AI Pro")
+        XCTAssertEqual(snapshot.windows.count, 1)
+        XCTAssertEqual(snapshot.windows[0].kind, .session)
+        XCTAssertEqual(snapshot.windows[0].usedPercent, 0, accuracy: 0.001)
+    }
+
+    func testClientFallsBackAcrossKnownSignaturesAndDiscoversLiveSignature() async {
+        let html = #"""
+        <script src="https://www.gstatic.com/_/mss/boq-bard-web/_/js/k=boq-bard-web.UsagePage/am=x/d=1"></script>
+        """#
+        let script = #"const UsagePageQuery = { signature: "2/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", field: "getUsageInfo" };"#
+        let http = MockHTTPClient([
+            httpResponse(400, json: #"{"error":"stale"}"#),
+            httpResponse(400, json: #"{"error":"stale"}"#),
+            httpResponse(400, json: #"{"error":"stale"}"#),
+            httpResponse(400, json: #"{"error":"stale"}"#),
+            httpResponse(200, json: html),
+            httpResponse(200, json: script),
+            httpResponse(200, json: Self.usageBody)
+        ])
+        let client = GeminiUsageClient(http: http)
+        let outcome = await client.fetchUsage(
+            cookieHeader: "__Secure-1PSID=abc",
+            now: now
+        )
+        guard case .success(let snapshot) = outcome else {
+            XCTFail("Expected success after live signature discovery, got \(outcome)")
+            return
+        }
+        XCTAssertEqual(snapshot.windows.first?.usedPercent, 24)
+
+        let requests = await http.capturedRequests()
+        XCTAssertEqual(requests.count, 7)
+        XCTAssertNil(requests[5].headers["Cookie"])
+        XCTAssertTrue(
+            requests[6].url.absoluteString.contains("query_signature=2%2FAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA%3D")
+        )
+    }
+
+    func testCookieSanitizerCapsOversizedHeaderKeepingSessionCookiesFirst() {
+        let bloat = (0..<60).map { "TRACK_\($0)=\(String(repeating: "x", count: 200))" }.joined(separator: "; ")
+        let raw = "\(bloat); __Secure-1PSID=keep_me; SID=also_keep"
+        let sanitized = GeminiCookieNormalizer.sanitizedRequestHeader(raw)
+        XCTAssertTrue(sanitized.contains("__Secure-1PSID=keep_me"))
+        XCTAssertTrue(sanitized.contains("SID=also_keep"))
+        XCTAssertLessThanOrEqual(sanitized.utf8.count, GeminiCookieNormalizer.maxRequestCookieBytes + 256)
+    }
+
+    func testProviderContinuesToNextCandidateAfterInvalidResponse() async throws {
+        let authStore = GeminiAuthStore(
+            environment: MockEnvironment(),
+            files: MemoryFiles(),
+            extractor: StubGeminiCookieExtractor(items: [
+                GeminiCookieCandidate(cookieHeader: "__Secure-1PSID=bad_cookie", source: "Chrome"),
+                GeminiCookieCandidate(cookieHeader: "__Secure-1PSID=good_cookie", source: "Gemini.app")
+            ]),
+            dateProvider: FixedDateProvider(value: now)
+        )
+        let http = MockHTTPClient([
+            httpResponse(400, json: "bad"),
+            httpResponse(400, json: "bad"),
+            httpResponse(400, json: "bad"),
+            httpResponse(400, json: "bad"),
+            httpResponse(200, json: "<html></html>"),
+            httpResponse(200, json: Self.usageBody)
+        ])
+        let provider = GeminiProvider(
+            authStore: authStore,
+            client: GeminiUsageClient(http: http),
+            dateProvider: FixedDateProvider(value: now)
+        )
+
+        let snapshot = try await provider.fetch()
+        XCTAssertEqual(snapshot.provider, .gemini)
+        XCTAssertEqual(authStore.loadSavedSession()?.source, "Gemini.app")
+    }
+
     func testGeminiFailureMessagesTranslateToSimplifiedChinese() {
         let failure = ProviderFailure(
             .authentication,
             "Not logged in to Gemini. Import your login or paste a Cookie in Settings."
         )
+        let detailFailure = GeminiProvider.invalidResponseFailure("HTTP 400")
         L10n.withLanguage(.simplifiedChinese) {
             XCTAssertEqual(
                 failure.localizedMessage,
                 "未登录 Gemini，请在“设置”中导入登录或粘贴 Cookie。"
+            )
+            XCTAssertEqual(
+                detailFailure.localizedMessage,
+                "Gemini 用量响应格式已变更（HTTP 400）。"
             )
         }
     }

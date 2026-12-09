@@ -75,6 +75,67 @@ enum GeminiCookieNormalizer {
         return hasGoogleSessionCookies(joined) ? joined : nil
     }
 
+    /// Cookies that keep a Google web session valid; always sent first.
+    static let essentialCookieNames: [String] = [
+        "__Secure-1PSID", "__Secure-3PSID", "SID", "HSID", "SSID", "APISID", "SAPISID",
+        "__Secure-1PAPISID", "__Secure-3PAPISID", "__Secure-1PSIDTS", "__Secure-3PSIDTS",
+        "__Secure-1PSIDCC", "__Secure-3PSIDCC", "SIDCC", "__Host-1PLSID", "__Host-3PLSID",
+        "LSID", "NID", "AEC", "SOCS", "__Secure-ENID"
+    ]
+
+    static let maxRequestCookieBytes = 7_168
+
+    /// Cleans a stored or discovered header before it goes on the wire:
+    /// drops malformed or non-ASCII pairs, keeps the first value per name,
+    /// and keeps the header under Google's frontend limit (a too-large
+    /// `Cookie` header gets HTTP 400) by sending session cookies first.
+    static func sanitizedRequestHeader(_ header: String) -> String {
+        var pairs: [(name: String, value: String)] = []
+        var seen: Set<String> = []
+        for segment in header.split(separator: ";") {
+            let trimmed = segment.trimmingCharacters(in: .whitespacesAndNewlines)
+            let parts = trimmed.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            guard parts.count == 2 else { continue }
+            let name = String(parts[0]).trimmingCharacters(in: .whitespaces)
+            let value = String(parts[1]).trimmingCharacters(in: .whitespaces)
+            guard !name.isEmpty, !value.isEmpty,
+                  name.utf8.allSatisfy({ $0 > 0x20 && $0 < 0x7F && $0 != 0x3D && $0 != 0x2C }),
+                  value.utf8.allSatisfy({ $0 >= 0x20 && $0 < 0x7F && $0 != 0x3B }),
+                  seen.insert(name).inserted else {
+                continue
+            }
+            pairs.append((name, value))
+        }
+        guard !pairs.isEmpty else { return header }
+
+        let joined = pairs.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+        if joined.utf8.count <= maxRequestCookieBytes {
+            return joined
+        }
+
+        let rank = Dictionary(
+            uniqueKeysWithValues: essentialCookieNames.enumerated().map { ($1, $0) }
+        )
+        let ordered = pairs.enumerated().sorted { lhs, rhs in
+            let l = rank[lhs.element.name] ?? (essentialCookieNames.count + lhs.offset)
+            let r = rank[rhs.element.name] ?? (essentialCookieNames.count + rhs.offset)
+            return l < r
+        }.map(\.element)
+
+        var kept: [String] = []
+        var size = 0
+        for pair in ordered {
+            let item = "\(pair.name)=\(pair.value)"
+            let added = item.utf8.count + (kept.isEmpty ? 0 : 2)
+            if size + added > maxRequestCookieBytes, rank[pair.name] == nil {
+                continue
+            }
+            kept.append(item)
+            size += added
+        }
+        return kept.joined(separator: "; ")
+    }
+
     static func hasGoogleSessionCookies(_ header: String) -> Bool {
         for segment in header.split(separator: ";") {
             let pair = segment.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -122,6 +183,10 @@ enum GeminiBinaryCookiesParser {
 
         for record in records {
             guard GeminiCookieNormalizer.isMatchingGoogleDomain(record.domain) else {
+                continue
+            }
+            let normalizedPath = record.path.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard normalizedPath.isEmpty || normalizedPath == "/" else {
                 continue
             }
             if let expiresAt = record.expiresAt, expiresAt <= now {
@@ -820,8 +885,8 @@ struct SystemGeminiCookieExtractor: GeminiCookieExtracting {
 
         let hostList = "'gemini.google.com', '.gemini.google.com', 'google.com', '.google.com'"
         let queries = [
-            "SELECT name, value, hex(encrypted_value), host_key FROM cookies WHERE LOWER(host_key) IN (\(hostList)) ORDER BY LENGTH(host_key) DESC, name;",
-            "SELECT name, value, '', host FROM moz_cookies WHERE LOWER(host) IN (\(hostList)) ORDER BY LENGTH(host) DESC, name;",
+            "SELECT name, value, hex(encrypted_value), host_key FROM cookies WHERE LOWER(host_key) IN (\(hostList)) AND (path = '/' OR path = '') ORDER BY LENGTH(host_key) DESC, expires_utc DESC, name;",
+            "SELECT name, value, '', host FROM moz_cookies WHERE LOWER(host) IN (\(hostList)) AND (path = '/' OR path = '') ORDER BY LENGTH(host) DESC, expiry DESC, name;",
             "SELECT name, value, hex(encrypted_value), domain FROM Cookies WHERE LOWER(domain) IN (\(hostList)) ORDER BY LENGTH(domain) DESC, name;"
         ]
 

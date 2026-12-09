@@ -201,6 +201,12 @@ enum L10n {
         ) {
             return "\(provider) 令牌刷新失败（\(code)）。"
         }
+        if let (provider, detail) = matchStatusFailure(
+            message,
+            marker: " usage response changed ("
+        ) {
+            return "\(provider) 用量响应格式已变更（\(detail)）。"
+        }
         let refreshSuffix = " could not be refreshed."
         if message.hasSuffix(refreshSuffix) {
             let provider = String(message.dropLast(refreshSuffix.count))

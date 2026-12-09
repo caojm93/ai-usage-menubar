@@ -109,7 +109,7 @@ struct SettingsView: View {
                     providerRowsList(descriptors)
                 }
                 .frame(height: 416)
-                .scrollIndicators(.automatic)
+                .scrollIndicators(.hidden)
             } else {
                 providerRowsList(descriptors)
             }
@@ -878,7 +878,7 @@ private struct GeminiSessionControls: View {
 
     private var inlineSetupRow: some View {
         VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 GeminiActionChip(
                     title: L10n.tr("Import Login"),
                     systemImage: "arrow.down.circle",
@@ -905,7 +905,7 @@ private struct GeminiSessionControls: View {
                     Image(systemName: "safari")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
-                        .frame(width: 22, height: 20)
+                        .frame(width: 21, height: 20)
                         .background(
                             Capsule()
                                 .fill(.primary.opacity(colorScheme == .dark ? 0.09 : 0.05))
@@ -923,7 +923,8 @@ private struct GeminiSessionControls: View {
                 Text(feedbackText)
                     .font(.caption2)
                     .foregroundStyle(feedbackIsError ? .orange : .green)
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -1039,7 +1040,7 @@ private struct GeminiActionChip: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 4) {
+            HStack(spacing: 3.5) {
                 if isLoading {
                     ProgressView()
                         .controlSize(.mini)
@@ -1049,10 +1050,12 @@ private struct GeminiActionChip: View {
                 }
                 Text(title)
                     .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
             }
+            .fixedSize(horizontal: true, vertical: false)
             .foregroundStyle(isHovered ? .primary : .secondary)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 2.5)
+            .padding(.horizontal, 6.5)
+            .frame(height: 20)
             .background(
                 Capsule()
                     .fill(

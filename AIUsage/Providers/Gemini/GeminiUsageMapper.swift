@@ -5,7 +5,9 @@ enum GeminiParsedPayload: Equatable, Sendable {
     case signedOut
     case tryNextAccount
     case noQuotaWindows
-    case invalidResponse
+    /// `detail` is a short, non-sensitive diagnostic shown to the user
+    /// (e.g. `not JSON`, `no usage data`, or the first GraphQL error).
+    case invalidResponse(String)
 }
 
 enum GeminiUsageMapper {
@@ -14,12 +16,12 @@ enum GeminiUsageMapper {
 
     static func parse(_ data: Data, now: Date) -> GeminiParsedPayload {
         guard let rawText = String(data: data, encoding: .utf8) else {
-            return .invalidResponse
+            return .invalidResponse("not UTF-8")
         }
 
         var trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            return .invalidResponse
+            return .invalidResponse("empty body")
         }
         if trimmed.hasPrefix("<") {
             return .signedOut
@@ -29,52 +31,64 @@ enum GeminiUsageMapper {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         }
 
-        guard let jsonData = trimmed.data(using: .utf8),
-              let root = try? JSONSerialization.jsonObject(with: jsonData) else {
-            return .invalidResponse
+        let envelopes = extractEnvelopes(from: trimmed)
+        guard !envelopes.isEmpty else {
+            return .invalidResponse("not JSON")
         }
 
-        let envelopes: [[String: Any]]
-        if let list = root as? [Any] {
-            envelopes = list.compactMap { $0 as? [String: Any] }
-        } else if let single = root as? [String: Any] {
-            envelopes = [single]
-        } else {
-            return .invalidResponse
-        }
+        // Batched / streamed replies may split `data` and `errors` across
+        // several chunks, so look at every chunk before deciding.
+        var mergedPools: [[String: Any]] = []
+        var sawUsageInfo = false
+        var subscriptionTier: Any?
+        var sawNullViewer = false
+        var sawNullUsage = false
+        var permissionDenied = false
+        var firstErrorMessage: String?
 
-        guard let matchingEnvelope = envelopes.first(where: { envelope in
-            guard let dataObject = envelope["data"] as? [String: Any] else {
-                return false
+        for envelope in envelopes {
+            if firstErrorMessage == nil {
+                firstErrorMessage = ProviderParsing.array(envelope["errors"])
+                    .compactMap { ProviderParsing.string($0["message"]) }
+                    .first { !$0.isEmpty }
             }
-            return dataObject.keys.contains("viewer")
-        }),
-              let dataObject = matchingEnvelope["data"] as? [String: Any] else {
-            return .invalidResponse
+            if isAccountPermissionDenied(errors: envelope["errors"]) {
+                permissionDenied = true
+            }
+            guard let dataObject = envelope["data"] as? [String: Any] else { continue }
+            if dataObject["viewer"] is NSNull {
+                sawNullViewer = true
+                continue
+            }
+            guard let viewer = dataObject["viewer"] as? [String: Any],
+                  let rpcs = viewer["rpcs"] as? [String: Any] else {
+                continue
+            }
+            if let info = rpcs["getUsageInfo"] as? [String: Any] {
+                sawUsageInfo = true
+                if subscriptionTier == nil, let tier = info["subscriptionTier"] {
+                    subscriptionTier = tier
+                }
+                mergedPools.append(contentsOf: ProviderParsing.array(info["pools"]))
+            } else if rpcs["getUsageInfo"] is NSNull {
+                sawNullUsage = true
+            }
         }
 
-        if dataObject["viewer"] is NSNull {
-            return .signedOut
-        }
-        guard let viewer = dataObject["viewer"] as? [String: Any],
-              let rpcs = viewer["rpcs"] as? [String: Any],
-              rpcs.keys.contains("getUsageInfo") else {
-            return .invalidResponse
-        }
-
-        if rpcs["getUsageInfo"] is NSNull {
-            if isAccountPermissionDenied(errors: matchingEnvelope["errors"]) {
+        guard sawUsageInfo else {
+            if permissionDenied {
                 return .tryNextAccount
             }
-            return .invalidResponse
+            if sawNullViewer {
+                return .signedOut
+            }
+            if let firstErrorMessage {
+                return .invalidResponse("GraphQL: " + shortened(firstErrorMessage))
+            }
+            return .invalidResponse(sawNullUsage ? "usage null" : "no usage data")
         }
 
-        guard let usageInfo = rpcs["getUsageInfo"] as? [String: Any],
-              let rawPools = usageInfo["pools"] as? [Any] else {
-            return .invalidResponse
-        }
-
-        let pools = rawPools.compactMap { $0 as? [String: Any] }
+        let pools = mergedPools
         var windows: [QuotaWindow] = []
 
         if let session = parsePool(
@@ -98,7 +112,7 @@ enum GeminiUsageMapper {
             return .noQuotaWindows
         }
 
-        let plan = planName(from: usageInfo["subscriptionTier"])
+        let plan = planName(from: subscriptionTier)
         return .snapshot(ProviderSnapshot(
             provider: .gemini,
             planName: plan,
@@ -151,9 +165,16 @@ enum GeminiUsageMapper {
         }) else {
             return nil
         }
-        guard let fraction = ProviderParsing.double(pool["percentageUsed"]),
-              fraction.isFinite,
-              fraction >= 0 else {
+        // proto3 JSON drops zero-valued fields, so an untouched pool arrives
+        // without `percentageUsed`; that means 0 % used, not "unknown".
+        let fraction: Double
+        if pool["percentageUsed"] == nil || pool["percentageUsed"] is NSNull {
+            fraction = 0
+        } else if let parsed = ProviderParsing.double(pool["percentageUsed"]),
+                  parsed.isFinite,
+                  parsed >= 0 {
+            fraction = parsed
+        } else {
             return nil
         }
 
@@ -168,6 +189,63 @@ enum GeminiUsageMapper {
             resetsAt: resetsAt,
             startsAt: ProviderParsing.windowStart(endingAt: resetsAt, length: length)
         )
+    }
+
+    /// Parses standard JSON (`[{…}]` / `{…}`) and falls back to extracting
+    /// newline-delimited or prefix-guarded JSON chunks when present.
+    private static func extractEnvelopes(from trimmed: String) -> [[String: Any]] {
+        if let jsonData = trimmed.data(using: .utf8),
+           let root = try? JSONSerialization.jsonObject(with: jsonData) {
+            let direct = flattenEnvelopes(root)
+            if !direct.isEmpty {
+                return direct
+            }
+        }
+
+        if let bracket = trimmed.firstIndex(where: { $0 == "[" || $0 == "{" }) {
+            let slice = String(trimmed[bracket...])
+            if let data = slice.data(using: .utf8),
+               let root = try? JSONSerialization.jsonObject(with: data) {
+                let parsed = flattenEnvelopes(root)
+                if !parsed.isEmpty {
+                    return parsed
+                }
+            }
+        }
+
+        var chunks: [[String: Any]] = []
+        for rawLine in trimmed.split(whereSeparator: \.isNewline) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard line.hasPrefix("{") || line.hasPrefix("["),
+                  let data = line.data(using: .utf8),
+                  let root = try? JSONSerialization.jsonObject(with: data) else {
+                continue
+            }
+            chunks.append(contentsOf: flattenEnvelopes(root))
+        }
+        return chunks
+    }
+
+    /// Accepts `{…}`, `[{…}, {…}]`, and nested `[[{…}]]` chunk layouts.
+    private static func flattenEnvelopes(_ root: Any) -> [[String: Any]] {
+        if let single = root as? [String: Any] {
+            return [single]
+        }
+        guard let list = root as? [Any] else { return [] }
+        return list.flatMap { item -> [[String: Any]] in
+            if let object = item as? [String: Any] { return [object] }
+            if let nested = item as? [Any] {
+                return nested.compactMap { $0 as? [String: Any] }
+            }
+            return []
+        }
+    }
+
+    private static func shortened(_ message: String) -> String {
+        let singleLine = message
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return singleLine.count > 80 ? String(singleLine.prefix(80)) + "…" : singleLine
     }
 
     private static func isAccountPermissionDenied(errors rawErrors: Any?) -> Bool {
