@@ -91,13 +91,27 @@ final class AppPreferences {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
 
-        providerOrder = Self.normalizedOrder(
-            Self.decode(
-                [ProviderID].self,
-                forKey: Key.providerOrder,
-                in: defaults
-            ) ?? []
+        let storedProviderOrder = Self.decode(
+            [ProviderID].self,
+            forKey: Key.providerOrder,
+            in: defaults
         )
+        var initialProviderOrder = Self.normalizedOrder(storedProviderOrder ?? [])
+        if storedProviderOrder != nil,
+           defaults.object(forKey: Key.geminiOrderNormalized) == nil,
+           initialProviderOrder.last == .gemini,
+           let antigravityIndex = initialProviderOrder.firstIndex(of: .antigravity),
+           let geminiIndex = initialProviderOrder.firstIndex(of: .gemini) {
+            initialProviderOrder.remove(at: geminiIndex)
+            let insertionIndex = min(antigravityIndex + 1, initialProviderOrder.count)
+            initialProviderOrder.insert(.gemini, at: insertionIndex)
+        }
+        providerOrder = initialProviderOrder
+        if storedProviderOrder != nil,
+           defaults.object(forKey: Key.geminiOrderNormalized) == nil {
+            defaults.set(Self.encode(initialProviderOrder), forKey: Key.providerOrder)
+        }
+        defaults.set(true, forKey: Key.geminiOrderNormalized)
 
         let restoredProviders = Self.decode(
             [ProviderID].self,
@@ -569,6 +583,7 @@ final class AppPreferences {
         static let commandCodeProviderAdded = "commandCodeProviderAdded.v1"
         static let tokenHarborProviderAdded = "tokenHarborProviderAdded.v1"
         static let geminiProviderAdded = "geminiProviderAdded.v1"
+        static let geminiOrderNormalized = "geminiOrderNormalized.v1"
         static let seededProvidersRestored = "seededProvidersRestored.v1"
         static let menuBarSelection = "menuBarSelection"
         static let menuBarWindow = "menuBarWindow"

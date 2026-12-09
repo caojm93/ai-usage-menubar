@@ -8,14 +8,16 @@ struct SettingsView: View {
     @Bindable var launchAtLogin: LaunchAtLoginController
     @Bindable var updateController: UpdateController
     var showDashboard: @MainActor () -> Void = {}
+    var maxPanelHeight: CGFloat? = nil
 
     @State private var rowFrames = ProviderRowFrameStore()
     @State private var draggingProvider: ProviderID?
+    @State private var measuredRowsHeight: CGFloat = 0
 
     var body: some View {
         let _ = appLanguage
         GlassEffectContainer(spacing: 10) {
-            VStack(alignment: .leading, spacing: 13) {
+            VStack(alignment: .leading, spacing: 11) {
                 header
                 providersSection
                 generalSection
@@ -23,7 +25,7 @@ struct SettingsView: View {
             }
         }
         .padding(.horizontal, 18)
-        .padding(.vertical, 16)
+        .padding(.vertical, 14)
         .frame(width: MenuBarPanelRoute.settings.width, alignment: .top)
         .onAppear {
             store.setTrackedProviders(preferences.trackedProviderIDs)
@@ -76,7 +78,7 @@ struct SettingsView: View {
     }
 
     private var providersSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             sectionHeader(
                 title: L10n.tr("Providers"),
                 systemImage: "switch.2",
@@ -87,13 +89,18 @@ struct SettingsView: View {
 
             providerRows
                 .padding(.horizontal, 12)
-                .padding(.vertical, 4)
+                .padding(.vertical, 3)
                 .glassEffect(.regular, in: .rect(cornerRadius: 14))
         }
     }
 
     private var providerRows: some View {
         providerRowsContent(preferences.providerOrder.map(\.descriptor))
+    }
+
+    private var maxProviderRowsHeight: CGFloat? {
+        guard let maxPanelHeight else { return nil }
+        return max(320, maxPanelHeight - 280)
     }
 
     private func providerRowsContent(
@@ -104,16 +111,29 @@ struct SettingsView: View {
 
             Divider()
 
-            if descriptors.count > 9 {
+            if let maxProviderRowsHeight, measuredRowsHeight > maxProviderRowsHeight {
                 ScrollView {
-                    providerRowsList(descriptors)
+                    measuredProviderRowsList(descriptors)
                 }
-                .frame(height: 416)
-                .scrollIndicators(.hidden)
+                .frame(height: maxProviderRowsHeight)
+                .scrollIndicators(.visible)
             } else {
-                providerRowsList(descriptors)
+                measuredProviderRowsList(descriptors)
             }
         }
+    }
+
+    private func measuredProviderRowsList(
+        _ descriptors: [ProviderDescriptor]
+    ) -> some View {
+        providerRowsList(descriptors)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                ceil(proxy.size.height)
+            } action: { height in
+                if abs(measuredRowsHeight - height) > 0.5 {
+                    measuredRowsHeight = height
+                }
+            }
     }
 
     private func providerRowsList(
@@ -645,7 +665,7 @@ private struct ProviderSettingsHeader: View {
         .font(.caption.weight(.medium))
         .foregroundStyle(.secondary)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 6)
+        .padding(.vertical, 5)
     }
 }
 
@@ -740,7 +760,7 @@ private struct ProviderSettingsRow: View {
 
             dragHandle
         }
-        .padding(.vertical, 7)
+        .padding(.vertical, 5)
         .background(
             isDragging ? Color.accentColor.opacity(0.12) : .clear,
             in: .rect(cornerRadius: 8)

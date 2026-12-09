@@ -294,6 +294,7 @@ enum MenuBarPanelRoute: Equatable, Sendable {
 @Observable
 private final class MenuBarClockState {
     var now = Date()
+    var maxPanelHeight: CGFloat?
 }
 
 private final class KeyablePanel: NSPanel {
@@ -601,6 +602,7 @@ final class MenuBarController: NSObject {
         }
         let (_, clip) = ensurePanel()
         let rootView = SettingsHostView(
+            clockState: clockState,
             store: store,
             preferences: preferences,
             launchAtLogin: launchAtLogin,
@@ -682,12 +684,17 @@ final class MenuBarController: NSObject {
         let visibleFrame = screen?.visibleFrame
             ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
 
-        anchorMidX = screenRect.midX
-        anchorTopY = min(
+        let topY = min(
             screenRect.minY - Self.menuBarGap,
             visibleFrame.maxY - Self.menuBarGap
         )
+        anchorMidX = screenRect.midX
+        anchorTopY = topY
         anchorVisibleFrame = visibleFrame
+        clockState.maxPanelHeight = max(
+            420,
+            floor(topY - (visibleFrame.minY + Self.screenMargin))
+        )
     }
 
     private func targetFrame(for size: NSSize) -> NSRect {
@@ -829,6 +836,19 @@ final class MenuBarController: NSObject {
                 }
                 self.isTransitioning = false
                 incoming.alphaValue = 1
+                let latestHeight = route == .dashboard
+                    ? self.cachedDashboardHeight
+                    : self.cachedSettingsHeight
+                if latestHeight >= 60 {
+                    let reconciled = self.targetFrame(
+                        for: NSSize(width: route.width, height: latestHeight)
+                    )
+                    if abs(panel.frame.height - reconciled.height) > 0.5 ||
+                        abs(panel.frame.origin.y - reconciled.origin.y) > 0.5 {
+                        panel.setFrame(reconciled, display: true)
+                        clip.needsLayout = true
+                    }
+                }
                 panel.invalidateShadow()
             }
         }
@@ -1132,7 +1152,8 @@ private struct DashboardHostView: View {
             checkForUpdates: updateController.checkForUpdates,
             openSettings: openSettings,
             providerOrder: preferences.providerOrder,
-            now: clockState.now
+            now: clockState.now,
+            maxPanelHeight: clockState.maxPanelHeight
         )
         .environment(\.appLanguage, language)
         .environment(\.locale, language.resolvedLocale)
@@ -1145,6 +1166,7 @@ private struct DashboardHostView: View {
 }
 
 private struct SettingsHostView: View {
+    @Bindable var clockState: MenuBarClockState
     let store: UsageStore
     @Bindable var preferences: AppPreferences
     @Bindable var launchAtLogin: LaunchAtLoginController
@@ -1159,7 +1181,8 @@ private struct SettingsHostView: View {
             preferences: preferences,
             launchAtLogin: launchAtLogin,
             updateController: updateController,
-            showDashboard: showDashboard
+            showDashboard: showDashboard,
+            maxPanelHeight: clockState.maxPanelHeight
         )
         .environment(\.appLanguage, language)
         .environment(\.locale, language.resolvedLocale)

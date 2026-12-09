@@ -745,6 +745,25 @@ final class AppPreferencesTests: XCTestCase {
     }
 
     @MainActor
+    func testGeminiOrderMigrationPlacesGeminiAfterAntigravityOnce() throws {
+        let legacyOrder: [ProviderID] = [
+            .claude, .codex, .cursor, .antigravity, .copilot, .devin, .grok, .kiro,
+            .zai, .commandCode, .tokenHarbor
+        ]
+        defaults.set(try JSONEncoder().encode(legacyOrder), forKey: "providerOrder.v1")
+
+        let migrated = AppPreferences(defaults: defaults)
+        let antigravityIndex = try XCTUnwrap(migrated.providerOrder.firstIndex(of: .antigravity))
+        let geminiIndex = try XCTUnwrap(migrated.providerOrder.firstIndex(of: .gemini))
+        XCTAssertEqual(geminiIndex, antigravityIndex + 1)
+
+        // Manual drag to the end persists across relaunches.
+        let lastProvider = try XCTUnwrap(migrated.providerOrder.last)
+        migrated.moveProvider(.gemini, to: lastProvider)
+        XCTAssertEqual(AppPreferences(defaults: defaults).providerOrder.last, .gemini)
+    }
+
+    @MainActor
     func testMenuBarFollowsProviderOrder() {
         let preferences = AppPreferences(defaults: defaults)
         let items = ProviderID.allCases.map {

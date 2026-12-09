@@ -13,6 +13,7 @@ struct DashboardView: View {
     var openSettings: @MainActor () -> Void = {}
     var providerOrder: [ProviderID] = ProviderID.allCases
     var now: Date? = nil
+    var maxPanelHeight: CGFloat? = nil
 
     var body: some View {
         let _ = appLanguage
@@ -23,7 +24,8 @@ struct DashboardView: View {
             store: store,
             usageDisplayMode: $usageDisplayMode,
             providerOrder: providerOrder,
-            now: now
+            now: now,
+            maxPanelHeight: maxPanelHeight
         )
         .safeAreaBar(edge: .bottom, spacing: 0) {
             GlassEffectContainer(spacing: 10) {
@@ -176,6 +178,9 @@ struct DashboardContentView: View {
     @Binding var usageDisplayMode: UsageDisplayMode
     var providerOrder: [ProviderID] = ProviderID.allCases
     var now: Date? = nil
+    var maxPanelHeight: CGFloat? = nil
+
+    @State private var measuredRowsHeight: CGFloat = 0
 
     var body: some View {
         let _ = appLanguage
@@ -187,21 +192,37 @@ struct DashboardContentView: View {
         .padding(.bottom, 6)
     }
 
+    private var maxRowsHeight: CGFloat? {
+        guard let maxPanelHeight else { return nil }
+        return max(360, maxPanelHeight - 110)
+    }
+
     @ViewBuilder
     private var providerRows: some View {
-        if visibleProviders.count > 2 {
+        if let maxRowsHeight, measuredRowsHeight > maxRowsHeight {
             ScrollView {
-                providerRowsContent
+                measuredProviderRows
             }
-            .frame(maxHeight: 390)
+            .frame(height: maxRowsHeight)
             .scrollIndicators(.hidden)
         } else {
-            providerRowsContent
+            measuredProviderRows
         }
     }
 
+    private var measuredProviderRows: some View {
+        providerRowsContent
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                ceil(proxy.size.height)
+            } action: { height in
+                if abs(measuredRowsHeight - height) > 0.5 {
+                    measuredRowsHeight = height
+                }
+            }
+    }
+
     private var providerRowsContent: some View {
-        LazyVStack(spacing: 8) {
+        VStack(spacing: 8) {
             ForEach(visibleProviders) { provider in
                 if let state = store.states[provider] {
                     ProviderSectionView(

@@ -136,6 +136,36 @@ final class VisualSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(size.height, 250)
     }
 
+    func testDashboardAutoSizesForThreeProvidersWithoutClipping() async {
+        let store = await makePopulatedStore()
+        let fullStore = await makeFullyPopulatedStore()
+        let twoProviderSize = measuredSize(
+            of: DashboardView(
+                store: store,
+                launchAtLogin: LaunchAtLoginController(service: SnapshotLoginService()),
+                usageDisplayMode: .constant(.used),
+                refreshInterval: .constant(.fiveMinutes),
+                availableUpdateVersion: nil,
+                isCheckingForUpdates: false,
+                providerOrder: [.claude, .codex]
+            ),
+            width: panelWidth
+        )
+        let threeProviderSize = measuredSize(
+            of: DashboardView(
+                store: fullStore,
+                launchAtLogin: LaunchAtLoginController(service: SnapshotLoginService()),
+                usageDisplayMode: .constant(.used),
+                refreshInterval: .constant(.fiveMinutes),
+                availableUpdateVersion: nil,
+                isCheckingForUpdates: false,
+                providerOrder: [.claude, .antigravity, .gemini]
+            ),
+            width: panelWidth
+        )
+        XCTAssertGreaterThan(threeProviderSize.height, twoProviderSize.height + 70)
+    }
+
     func testSettingsShowsEveryProviderInLightAndDark() async {
         let store = await makeFullyPopulatedStore()
         let suiteName = "VisualSnapshotTests.\(UUID().uuidString)"
