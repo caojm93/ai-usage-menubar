@@ -31,22 +31,15 @@ actor GeminiProvider: UsageProvider {
             rateLimitedUntil = nil
         }
 
-        let candidates = authStore.loadCandidates(interactive: false)
-        guard !candidates.isEmpty else {
-            throw ProviderFailure(
-                .authentication,
-                "Not logged in to Gemini. Import your login or paste a Cookie in Settings."
-            )
-        }
-
+        var sawAnyCandidate = false
         var sawSignedOut = false
         var lastTransientFailure: ProviderFailure?
         var lastDataFailure: ProviderFailure?
+        var seenHeaders: Set<String> = []
 
-        // Keep trying every cookie candidate: one stale or partial cookie
-        // (wrong account, missing pools, rejected query) must not hide a
-        // working session from another browser or Gemini.app.
-        for candidate in candidates {
+        func probe(_ candidate: GeminiResolvedCandidate) async throws -> ProviderSnapshot? {
+            guard seenHeaders.insert(candidate.cookieHeader).inserted else { return nil }
+            sawAnyCandidate = true
             switch await client.fetchUsage(cookieHeader: candidate.cookieHeader, now: now) {
             case .success(let snapshot):
                 rateLimitedUntil = nil
@@ -60,7 +53,7 @@ actor GeminiProvider: UsageProvider {
 
             case .signedOut:
                 sawSignedOut = true
-                continue
+                return nil
 
             case .rateLimited(let retryAt):
                 rateLimitedUntil = retryAt
@@ -81,18 +74,35 @@ actor GeminiProvider: UsageProvider {
                     .transient,
                     "This Google account reports no Gemini usage limits."
                 )
-                continue
+                return nil
 
             case .invalidResponse(let detail):
                 lastDataFailure = Self.invalidResponseFailure(detail)
-                continue
+                return nil
 
             case .unavailable:
                 lastTransientFailure = ProviderFailure(
                     .transient,
                     "Gemini could not be reached."
                 )
-                continue
+                return nil
+            }
+        }
+
+        // 1. Fast path: try saved/env session first without touching browser DBs.
+        for candidate in authStore.loadStoredCandidates() {
+            if let snapshot = try await probe(candidate) {
+                return snapshot
+            }
+        }
+
+        // 2. Fallback: lazily scan local zero-prompt / already-authorized sources.
+        for discovered in authStore.extractor.lazyCandidates(interactive: false) {
+            if let snapshot = try await probe(GeminiResolvedCandidate(
+                cookieHeader: discovered.cookieHeader,
+                origin: .discovered(source: discovered.source)
+            )) {
+                return snapshot
             }
         }
 
@@ -108,34 +118,34 @@ actor GeminiProvider: UsageProvider {
                 "Gemini session expired. Import your login or paste a Cookie in Settings."
             )
         }
+        if !sawAnyCandidate {
+            throw ProviderFailure(
+                .authentication,
+                "Not logged in to Gemini. Import your login or paste a Cookie in Settings."
+            )
+        }
         throw ProviderFailure(
             .authentication,
             "Not logged in to Gemini. Import your login or paste a Cookie in Settings."
         )
     }
 
-    /// Triggered explicitly by the user from Settings: interactively discovers
-    /// Gemini desktop or browser cookies, validates against `UsagePageQuery`,
-    /// saves the working session privately, and returns the matched source.
+    /// Triggered explicitly by the user from Settings: lazily discovers Gemini
+    /// desktop or browser cookies, stopping at the very first working session
+    /// so unrelated browsers never trigger additional Keychain prompts.
     static func importInteractiveLogin(
         authStore: GeminiAuthStore = GeminiAuthStore(),
         client: GeminiUsageClient = GeminiUsageClient(),
         dateProvider: DateProviding = SystemDateProvider()
     ) async throws -> String {
         try await Task.detached(priority: .userInitiated) {
-            let candidates = authStore.extractor.candidates(interactive: true)
-            guard !candidates.isEmpty else {
-                throw ProviderFailure(
-                    .authentication,
-                    "No signed-in Gemini session found in Gemini.app or browsers."
-                )
-            }
-
             let now = dateProvider.now()
+            var sawAnyCandidate = false
             var sawSignedOut = false
             var lastFailure: ProviderFailure?
 
-            for candidate in candidates {
+            for candidate in authStore.extractor.lazyCandidates(interactive: true) {
+                sawAnyCandidate = true
                 switch await client.fetchUsage(
                     cookieHeader: candidate.cookieHeader,
                     now: now
@@ -182,6 +192,12 @@ actor GeminiProvider: UsageProvider {
                 }
             }
 
+            if !sawAnyCandidate {
+                throw ProviderFailure(
+                    .authentication,
+                    "No signed-in Gemini session found in Gemini.app or browsers."
+                )
+            }
             if let lastFailure {
                 throw lastFailure
             }

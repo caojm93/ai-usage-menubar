@@ -160,12 +160,18 @@ struct ClaudeAuthStore: Sendable {
 
     private func loadKeychainCredentials() -> ClaudeCredentialState? {
         for service in keychainServiceCandidates() {
-            if let value = try? keychain.readGenericPasswordForCurrentUser(service: service),
-               let state = credentialState(
-                value,
-                source: .keychainCurrentUser(service: service)
-               ) {
-                return state
+            do {
+                if let value = try keychain.readGenericPasswordForCurrentUser(service: service),
+                   let state = credentialState(
+                    value,
+                    source: .keychainCurrentUser(service: service)
+                   ) {
+                    return state
+                }
+            } catch {
+                // User denied or Keychain failed: do not immediately pop a second
+                // dialog for the legacy entry of the same service.
+                continue
             }
             if let value = try? keychain.readGenericPassword(service: service),
                let state = credentialState(

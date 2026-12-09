@@ -48,7 +48,7 @@ struct GeminiAuthStore: Sendable {
         self.dateProvider = dateProvider
     }
 
-    func loadCandidates(interactive: Bool = false) -> [GeminiResolvedCandidate] {
+    func loadStoredCandidates() -> [GeminiResolvedCandidate] {
         var results: [GeminiResolvedCandidate] = []
         var seen: Set<String> = []
 
@@ -70,11 +70,19 @@ struct GeminiAuthStore: Sendable {
             append(saved.cookieHeader, origin: .saved(source: saved.source))
         }
 
+        return results
+    }
+
+    func loadCandidates(interactive: Bool = false) -> [GeminiResolvedCandidate] {
+        var results = loadStoredCandidates()
+        var seen = Set(results.map(\.cookieHeader))
+
         for candidate in extractor.candidates(interactive: interactive) {
-            append(
-                candidate.cookieHeader,
+            guard seen.insert(candidate.cookieHeader).inserted else { continue }
+            results.append(GeminiResolvedCandidate(
+                cookieHeader: candidate.cookieHeader,
                 origin: .discovered(source: candidate.source)
-            )
+            ))
         }
 
         return results

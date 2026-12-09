@@ -12,6 +12,13 @@ struct GeminiCookieCandidate: Equatable, Sendable {
 
 protocol GeminiCookieExtracting: Sendable {
     func candidates(interactive: Bool) -> [GeminiCookieCandidate]
+    func lazyCandidates(interactive: Bool) -> AnySequence<GeminiCookieCandidate>
+}
+
+extension GeminiCookieExtracting {
+    func lazyCandidates(interactive: Bool) -> AnySequence<GeminiCookieCandidate> {
+        AnySequence(candidates(interactive: interactive))
+    }
 }
 
 enum GeminiCookieNormalizer {
@@ -559,7 +566,7 @@ struct GeminiSafeStorageKeyReader: Sendable {
             resolved = nil
         }
 
-        let ttl: TimeInterval = resolved != nil ? 120 : 15
+        let ttl: TimeInterval = resolved != nil ? 6 * 3_600 : 30 * 60
         Self.cache.withLock { store in
             store[key] = CacheEntry(
                 passphrase: resolved,
@@ -588,6 +595,16 @@ struct SystemGeminiCookieExtractor: GeminiCookieExtracting {
         let safeStorageLabels: [(service: String, account: String?)]
     }
 
+    private enum LazyStep {
+        case binaryCookies(path: String, source: String)
+        case sqlite(
+            path: String,
+            source: String,
+            safeStorageLabels: [(service: String, account: String?)],
+            interactive: Bool
+        )
+    }
+
     let runner: ProcessRunning
     let safeStorage: GeminiSafeStorageKeyReader
     let dateProvider: DateProviding
@@ -605,95 +622,104 @@ struct SystemGeminiCookieExtractor: GeminiCookieExtracting {
         self.homeDirectory = homeDirectory
     }
 
-    func candidates(interactive: Bool) -> [GeminiCookieCandidate] {
+    /// Lazily reads cookie sources one at a time, starting with zero-prompt
+    /// stores (`Gemini.app` binarycookies, Safari, Firefox) and only touching
+    /// Chromium Safe Storage if earlier sources did not work.
+    func lazyCandidates(interactive: Bool) -> AnySequence<GeminiCookieCandidate> {
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil,
            homeDirectory == FileManager.default.homeDirectoryForCurrentUser.path {
-            return []
+            return AnySequence([])
         }
 
         let now = dateProvider.now()
-        var results: [GeminiCookieCandidate] = []
-        var seenHeaders: Set<String> = []
+        var steps: [LazyStep] = []
 
-        func append(_ header: String?, source: String) {
-            guard let header,
-                  GeminiCookieNormalizer.hasGoogleSessionCookies(header),
-                  seenHeaders.insert(header).inserted else {
-                return
-            }
-            results.append(GeminiCookieCandidate(
-                cookieHeader: header,
-                source: source
+        // 1. Zero-prompt sources first
+        for binaryPath in geminiDesktopBinaryCookiePaths() {
+            steps.append(.binaryCookies(path: binaryPath, source: "Gemini.app"))
+        }
+        for safariPath in safariBinaryCookiePaths() {
+            steps.append(.binaryCookies(path: safariPath, source: "Safari"))
+        }
+        for firefoxDB in firefoxCookiePaths() {
+            steps.append(.sqlite(
+                path: firefoxDB,
+                source: "Firefox",
+                safeStorageLabels: [],
+                interactive: false
             ))
         }
 
-        // 1. Gemini for Mac desktop client (WKWebView / HTTPStorages / Containers / Application Support)
-        for binaryPath in geminiDesktopBinaryCookiePaths() {
-            if let data = try? Data(contentsOf: URL(fileURLWithPath: binaryPath)) {
-                append(
-                    GeminiBinaryCookiesParser.extractGoogleCookieHeader(
-                        from: data,
-                        now: now
-                    ),
-                    source: "Gemini.app"
-                )
-            }
-        }
-
+        // 2. Gemini.app SQLite (if Chromium-backed)
         for sqlitePath in geminiDesktopSQLiteCookiePaths() {
-            append(
-                extractSQLiteCookieHeader(
-                    at: sqlitePath,
-                    safeStorageLabels: [
-                        ("Gemini Safe Storage", nil),
-                        ("Google Gemini Safe Storage", nil),
-                        ("Chrome Safe Storage", "Chrome")
-                    ],
-                    interactive: interactive
-                ),
-                source: "Gemini.app"
-            )
+            steps.append(.sqlite(
+                path: sqlitePath,
+                source: "Gemini.app",
+                safeStorageLabels: [
+                    ("Gemini Safe Storage", nil),
+                    ("Google Gemini Safe Storage", nil),
+                    ("Chrome Safe Storage", "Chrome")
+                ],
+                interactive: interactive
+            ))
         }
 
-        // 2. Safari & Firefox (no Safe Storage keychain prompt required)
-        for safariPath in safariBinaryCookiePaths() {
-            if let data = try? Data(contentsOf: URL(fileURLWithPath: safariPath)) {
-                append(
-                    GeminiBinaryCookiesParser.extractGoogleCookieHeader(
-                        from: data,
-                        now: now
-                    ),
-                    source: "Safari"
-                )
-            }
-        }
-
-        for firefoxDB in firefoxCookiePaths() {
-            append(
-                extractSQLiteCookieHeader(
-                    at: firefoxDB,
-                    safeStorageLabels: [],
-                    interactive: false
-                ),
-                source: "Firefox"
-            )
-        }
-
-        // 3. Chromium browsers (silent if non-interactive; prompts once only when user clicks Import)
+        // 3. Chromium browsers one by one
         for source in chromiumSources() {
             for dbPath in chromiumProfileCookiePaths(basePath: source.basePath) {
-                append(
-                    extractSQLiteCookieHeader(
-                        at: dbPath,
-                        safeStorageLabels: source.safeStorageLabels,
-                        interactive: interactive
-                    ),
-                    source: source.label
-                )
+                steps.append(.sqlite(
+                    path: dbPath,
+                    source: source.label,
+                    safeStorageLabels: source.safeStorageLabels,
+                    interactive: interactive
+                ))
             }
         }
 
-        return results
+        let plannedSteps = steps
+        return AnySequence {
+            var index = 0
+            var seenHeaders: Set<String> = []
+            return AnyIterator {
+                while index < plannedSteps.count {
+                    let step = plannedSteps[index]
+                    index += 1
+                    let resolved: (header: String?, source: String)
+                    switch step {
+                    case let .binaryCookies(path, source):
+                        let header = (try? Data(contentsOf: URL(fileURLWithPath: path)))
+                            .flatMap {
+                                GeminiBinaryCookiesParser.extractGoogleCookieHeader(
+                                    from: $0,
+                                    now: now
+                                )
+                            }
+                        resolved = (header, source)
+                    case let .sqlite(path, source, labels, allowPrompt):
+                        let header = extractSQLiteCookieHeader(
+                            at: path,
+                            safeStorageLabels: labels,
+                            interactive: allowPrompt
+                        )
+                        resolved = (header, source)
+                    }
+
+                    if let header = resolved.header,
+                       GeminiCookieNormalizer.hasGoogleSessionCookies(header),
+                       seenHeaders.insert(header).inserted {
+                        return GeminiCookieCandidate(
+                            cookieHeader: header,
+                            source: resolved.source
+                        )
+                    }
+                }
+                return nil
+            }
+        }
+    }
+
+    func candidates(interactive: Bool) -> [GeminiCookieCandidate] {
+        Array(lazyCandidates(interactive: interactive))
     }
 
     private func geminiDesktopBinaryCookiePaths() -> [String] {

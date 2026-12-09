@@ -60,22 +60,23 @@ struct CursorAuthStore: Sendable {
         let sqliteAccess = editorLoginIsSealed ? nil : editorAccess
         let sqliteRefresh = editorLoginIsSealed ? nil : editorRefresh
         let membership = stateValue(Self.membershipTypeKey)?.lowercased()
-        let keychainAccess = keychainValue(Self.accessTokenService)
-        let keychainRefresh = keychainValue(Self.refreshTokenService)
 
         if sqliteAccess != nil || sqliteRefresh != nil {
-            let subjectsDiffer =
-                tokenSubject(sqliteAccess) != nil &&
-                tokenSubject(keychainAccess) != nil &&
-                tokenSubject(sqliteAccess) != tokenSubject(keychainAccess)
-            if membership == "free",
-               subjectsDiffer,
-               keychainAccess != nil || keychainRefresh != nil {
-                return .session(CursorAuthState(
-                    accessToken: keychainAccess,
-                    refreshToken: keychainRefresh,
-                    source: .keychain
-                ))
+            // Paid/pro SQLite sessions never need Keychain at all; avoid prompting.
+            if membership == "free" {
+                let keychainAccess = keychainValue(Self.accessTokenService)
+                let subjectsDiffer =
+                    tokenSubject(sqliteAccess) != nil &&
+                    tokenSubject(keychainAccess) != nil &&
+                    tokenSubject(sqliteAccess) != tokenSubject(keychainAccess)
+                if subjectsDiffer {
+                    let keychainRefresh = keychainValue(Self.refreshTokenService)
+                    return .session(CursorAuthState(
+                        accessToken: keychainAccess,
+                        refreshToken: keychainRefresh,
+                        source: .keychain
+                    ))
+                }
             }
             return .session(CursorAuthState(
                 accessToken: sqliteAccess,
@@ -84,6 +85,8 @@ struct CursorAuthStore: Sendable {
             ))
         }
 
+        let keychainAccess = keychainValue(Self.accessTokenService)
+        let keychainRefresh = keychainValue(Self.refreshTokenService)
         guard keychainAccess != nil || keychainRefresh != nil else {
             return editorLoginIsSealed ? .sealedEditorLogin : .signedOut
         }

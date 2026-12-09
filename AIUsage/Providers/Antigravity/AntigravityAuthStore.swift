@@ -32,6 +32,24 @@ struct AntigravityAuthStore: Sendable {
     }
 
     func load() throws -> AntigravityToken? {
+        if runner is SystemProcessRunner {
+            do {
+                guard let secret = try SystemKeychainCache.shared.read(
+                    service: "gemini",
+                    account: "antigravity",
+                    processRunner: runner
+                ) else {
+                    return nil
+                }
+                return Self.decode(secret)
+            } catch {
+                throw ProviderFailure(
+                    .storage,
+                    "Antigravity sign-in could not be read from Keychain."
+                )
+            }
+        }
+
         let result = try runner.run(
             executable: "/usr/bin/security",
             arguments: [
@@ -41,7 +59,7 @@ struct AntigravityAuthStore: Sendable {
                 "-w"
             ],
             environment: [:],
-            timeout: 5
+            timeout: 30
         )
         if result.exitCode == 44 {
             return nil
@@ -53,6 +71,28 @@ struct AntigravityAuthStore: Sendable {
             )
         }
         return Self.decode(result.stdout)
+    }
+
+    func invalidateKeychainCache() {
+        if runner is SystemProcessRunner {
+            SystemKeychainCache.shared.invalidate(service: "gemini")
+        }
+    }
+
+    /// Returns a still-valid cached access token from disk without touching
+    /// macOS Keychain at all.
+    func loadCachedAccessToken() -> String? {
+        guard files.exists(Self.cachePath),
+              let text = try? files.readText(Self.cachePath),
+              let data = text.data(using: .utf8),
+              let cached = try? JSONDecoder().decode(
+                  AntigravityCachedToken.self,
+                  from: data
+              ),
+              cached.expiresAt.timeIntervalSince(dateProvider.now()) > 60 else {
+            return nil
+        }
+        return Self.nonempty(cached.accessToken)
     }
 
     func usableAccessToken(from token: AntigravityToken) -> String? {

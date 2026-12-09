@@ -1,5 +1,8 @@
 import Darwin
 import Foundation
+import LocalAuthentication
+import os
+import Security
 
 protocol EnvironmentReading: Sendable {
     func value(for name: String) -> String?
@@ -269,6 +272,175 @@ struct LocalTextFileAccessor: TextFileAccessing {
     }
 }
 
+/// Process-wide cache and prompt serializer for macOS Keychain reads.
+///
+/// Prevents concurrent 5-minute background refreshes from spawning multiple
+/// `/usr/bin/security` password prompts at once, remembers already-authorized
+/// secrets in memory, tries a silent `SecItemCopyMatching` check first, and
+/// backs off after a user cancel/denial instead of nagging repeatedly.
+final class SystemKeychainCache: @unchecked Sendable {
+    static let shared = SystemKeychainCache()
+
+    private struct CacheKey: Hashable, Sendable {
+        let service: String
+        let account: String?
+    }
+
+    private enum CachedOutcome: Sendable {
+        case value(String)
+        case notFound
+        case failed
+    }
+
+    private struct Entry: Sendable {
+        let outcome: CachedOutcome
+        let expiresAt: Date
+    }
+
+    private static let itemNotFoundExitCode: Int32 = 44
+    private static let valueTTL: TimeInterval = 6 * 3_600
+    private static let notFoundTTL: TimeInterval = 5 * 60
+    private static let failureCooldownTTL: TimeInterval = 30 * 60
+
+    private let state = OSAllocatedUnfairLock(initialState: [CacheKey: Entry]())
+    /// Serializes `/usr/bin/security` invocations so at most one Keychain
+    /// authorization prompt can appear at a time.
+    private let promptLock = NSLock()
+
+    func read(
+        service: String,
+        account: String?,
+        processRunner: ProcessRunning
+    ) throws -> String? {
+        let key = CacheKey(service: service, account: account)
+        if let cached = cachedOutcome(for: key) {
+            return try resolve(cached)
+        }
+
+        // Fast non-interactive check: returns immediately with zero dialog
+        // when the item is absent or already readable without prompting.
+        switch silentKeychainLookup(service: service, account: account) {
+        case .found(let secret):
+            store(.value(secret), for: key, ttl: Self.valueTTL)
+            return secret
+        case .notFound:
+            store(.notFound, for: key, ttl: Self.notFoundTTL)
+            return nil
+        case .needsInteractive:
+            break
+        }
+
+        promptLock.lock()
+        defer { promptLock.unlock() }
+
+        // Re-check cache in case another provider just read the same item
+        // while we were waiting on `promptLock`.
+        if let cached = cachedOutcome(for: key) {
+            return try resolve(cached)
+        }
+
+        var arguments = ["find-generic-password"]
+        if let account, !account.isEmpty {
+            arguments.append(contentsOf: ["-a", account])
+        }
+        arguments.append(contentsOf: ["-s", service, "-w"])
+
+        let result = try processRunner.run(
+            executable: "/usr/bin/security",
+            arguments: arguments,
+            environment: [:],
+            timeout: 30
+        )
+        guard result.succeeded else {
+            if result.exitCode == Self.itemNotFoundExitCode {
+                store(.notFound, for: key, ttl: Self.notFoundTTL)
+                return nil
+            }
+            store(.failed, for: key, ttl: Self.failureCooldownTTL)
+            throw KeychainError.readFailed
+        }
+
+        let value = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else {
+            store(.notFound, for: key, ttl: Self.notFoundTTL)
+            return nil
+        }
+        store(.value(value), for: key, ttl: Self.valueTTL)
+        return value
+    }
+
+    func invalidate(service: String) {
+        state.withLock { entries in
+            entries = entries.filter { $0.key.service != service }
+        }
+    }
+
+    private func cachedOutcome(for key: CacheKey) -> CachedOutcome? {
+        let now = Date()
+        return state.withLock { entries in
+            entries = entries.filter { $0.value.expiresAt > now }
+            return entries[key]?.outcome
+        }
+    }
+
+    private func store(_ outcome: CachedOutcome, for key: CacheKey, ttl: TimeInterval) {
+        let expiry = Date().addingTimeInterval(ttl)
+        state.withLock { entries in
+            entries[key] = Entry(outcome: outcome, expiresAt: expiry)
+        }
+    }
+
+    private func resolve(_ outcome: CachedOutcome) throws -> String? {
+        switch outcome {
+        case .value(let secret):
+            return secret
+        case .notFound:
+            return nil
+        case .failed:
+            throw KeychainError.readFailed
+        }
+    }
+
+    private enum SilentLookupResult {
+        case found(String)
+        case notFound
+        case needsInteractive
+    }
+
+    private func silentKeychainLookup(
+        service: String,
+        account: String?
+    ) -> SilentLookupResult {
+        let context = LAContext()
+        context.interactionNotAllowed = true
+
+        var query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+            kSecReturnData as String: true,
+            kSecUseAuthenticationContext as String: context
+        ]
+        if let account, !account.isEmpty {
+            query[kSecAttrAccount as String] = account
+        }
+
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        if status == errSecSuccess,
+           let data = item as? Data,
+           let text = String(data: data, encoding: .utf8)?
+               .trimmingCharacters(in: .whitespacesAndNewlines),
+           !text.isEmpty {
+            return .found(text)
+        }
+        if status == errSecItemNotFound {
+            return .notFound
+        }
+        return .needsInteractive
+    }
+}
+
 protocol KeychainAccessing: Sendable {
     func readGenericPassword(service: String) throws -> String?
     func writeGenericPassword(service: String, value: String) throws
@@ -285,13 +457,28 @@ struct SecurityKeychainAccessor: KeychainAccessing {
     }
 
     func readGenericPassword(service: String) throws -> String? {
-        try readPassword(["find-generic-password", "-s", service, "-w"])
+        if processRunner is SystemProcessRunner {
+            return try SystemKeychainCache.shared.read(
+                service: service,
+                account: nil,
+                processRunner: processRunner
+            )
+        }
+        return try readPassword(["find-generic-password", "-s", service, "-w"])
     }
 
     func readGenericPasswordForCurrentUser(service: String) throws -> String? {
-        try readPassword([
+        let account = currentUserAccount()
+        if processRunner is SystemProcessRunner {
+            return try SystemKeychainCache.shared.read(
+                service: service,
+                account: account,
+                processRunner: processRunner
+            )
+        }
+        return try readPassword([
             "find-generic-password",
-            "-a", currentUserAccount(),
+            "-a", account,
             "-s", service,
             "-w"
         ])
@@ -299,6 +486,9 @@ struct SecurityKeychainAccessor: KeychainAccessing {
 
     func writeGenericPassword(service: String, value: String) throws {
         try writePassword(["add-generic-password", "-U", "-s", service, "-w", value])
+        if processRunner is SystemProcessRunner {
+            SystemKeychainCache.shared.invalidate(service: service)
+        }
     }
 
     func writeGenericPasswordForCurrentUser(service: String, value: String) throws {
@@ -309,6 +499,9 @@ struct SecurityKeychainAccessor: KeychainAccessing {
             "-s", service,
             "-w", value
         ])
+        if processRunner is SystemProcessRunner {
+            SystemKeychainCache.shared.invalidate(service: service)
+        }
     }
 
     private func readPassword(_ arguments: [String]) throws -> String? {
@@ -316,7 +509,7 @@ struct SecurityKeychainAccessor: KeychainAccessing {
             executable: "/usr/bin/security",
             arguments: arguments,
             environment: [:],
-            timeout: 5
+            timeout: 30
         )
         guard result.succeeded else {
             if result.exitCode == Self.itemNotFoundExitCode { return nil }
@@ -331,7 +524,7 @@ struct SecurityKeychainAccessor: KeychainAccessing {
             executable: "/usr/bin/security",
             arguments: arguments,
             environment: [:],
-            timeout: 5
+            timeout: 30
         )
         guard result.succeeded else {
             throw KeychainError.writeFailed

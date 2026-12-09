@@ -49,21 +49,39 @@ actor AntigravityProvider: UsageProvider {
 
     func fetch() async throws -> ProviderSnapshot {
         let cloudFailure: ProviderFailure
-        do {
-            if let auth = try authStore.load() {
-                return try await cloudSnapshot(auth)
+        var cachedFailure: ProviderFailure?
+
+        if let cachedAccess = authStore.loadCachedAccessToken() {
+            switch await readCloud(accessToken: cachedAccess) {
+            case let .success(snapshot):
+                return snapshot
+            case .tokenRefused:
+                // Cached access token expired early; fall through to Keychain refresh.
+                break
+            case let .failure(failure):
+                cachedFailure = failure
             }
-            cloudFailure = ProviderFailure(
-                .authentication,
-                "Not logged in. Sign in through Antigravity."
-            )
-        } catch let failure as ProviderFailure {
-            cloudFailure = failure
-        } catch {
-            cloudFailure = ProviderFailure(
-                .transient,
-                "Antigravity could not be reached."
-            )
+        }
+
+        if let cachedFailure {
+            cloudFailure = cachedFailure
+        } else {
+            do {
+                if let auth = try authStore.load() {
+                    return try await cloudSnapshot(auth)
+                }
+                cloudFailure = ProviderFailure(
+                    .authentication,
+                    "Not logged in. Sign in through Antigravity."
+                )
+            } catch let failure as ProviderFailure {
+                cloudFailure = failure
+            } catch {
+                cloudFailure = ProviderFailure(
+                    .transient,
+                    "Antigravity could not be reached."
+                )
+            }
         }
 
         if let data = await localClient.summary(),
