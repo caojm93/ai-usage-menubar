@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UserNotifications
 
 @main
 struct AIUsageApp: App {
@@ -14,7 +15,7 @@ struct AIUsageApp: App {
 }
 
 @MainActor
-final class AIUsageAppDelegate: NSObject, NSApplicationDelegate {
+final class AIUsageAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     let services: AppServices
     private var menuBarController: MenuBarController?
     private var settingsMenuItem: NSMenuItem?
@@ -30,6 +31,7 @@ final class AIUsageAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard !Self.isRunningTests else { return }
+        UNUserNotificationCenter.current().delegate = self
 
         if Self.isInstalledInApplicationsFolder {
             services.launchAtLogin.enableByDefaultIfNeeded()
@@ -40,7 +42,8 @@ final class AIUsageAppDelegate: NSObject, NSApplicationDelegate {
             store: services.store,
             preferences: services.preferences,
             launchAtLogin: services.launchAtLogin,
-            updateController: services.updateController
+            updateController: services.updateController,
+            cloudSync: services.cloudSync
         )
         menuBarController.start()
         self.menuBarController = menuBarController
@@ -72,6 +75,12 @@ final class AIUsageAppDelegate: NSObject, NSApplicationDelegate {
         )
         menuBarController?.stop()
         menuBarController = nil
+    }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        [.banner, .list, .sound]
     }
 
     @objc

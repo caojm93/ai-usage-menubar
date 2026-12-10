@@ -49,7 +49,11 @@ struct CopilotAuthStore: Sendable {
     func loadFromKeychain() -> CopilotToken? {
         guard
             let raw = try? keychain.readGenericPassword(
-                service: Self.ghKeychainService
+                service: Self.ghKeychainService,
+                context: KeychainAccessContext(
+                    caller: "CopilotAuthStore.loadFromKeychain",
+                    reason: "fallback to gh CLI Keychain token (editor config and gh hosts.yml absent)"
+                )
             ),
             let token = Self.unwrapGoKeyring(raw)
         else {

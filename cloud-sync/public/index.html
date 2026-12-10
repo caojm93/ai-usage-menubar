@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f6f2">
+  <meta name="color-scheme" content="light dark">
+  <title>AI Usage · 云同步</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon-192.png">
+  <link rel="apple-touch-icon" href="/icon-192.png">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><img src="/icon-192.png" width="36" height="36" alt=""><strong>AI Usage</strong></div>
+    <div id="account-bar" class="account" hidden>
+      <span id="account"></span>
+      <button id="logout" class="quiet">退出</button>
+    </div>
+  </header>
+  <main>
+    <p id="status" class="status" role="status" hidden></p>
+    <section id="login" class="card login" hidden>
+      <h1>登录云同步</h1>
+      <p class="muted">使用 Mac 客户端的账号和密码。旧账号可继续使用邮箱和登录密钥。</p>
+      <form id="login-form">
+        <label>账号<input name="account" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" required></label>
+        <label>密码<input name="password" type="password" autocomplete="current-password" required></label>
+        <button class="primary" type="submit">登录</button>
+      </form>
+    </section>
+    <div id="dashboard" hidden>
+      <div class="heading">
+        <div><h1>Agent 用量</h1><p id="summary" class="muted"></p></div>
+        <button id="refresh" class="quiet">刷新</button>
+      </div>
+      <section id="pair" class="card compact" hidden>
+        <h2>旧版 Mac 设备授权</h2>
+        <form id="pair-form" class="inline">
+          <label class="grow">设备配对码<input name="code" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+          <button type="submit" class="quiet">查找设备</button>
+        </form>
+        <div id="pair-confirm" class="inline confirm" hidden>
+          <span id="pair-detail" class="grow"></span>
+          <button id="approve" class="primary">确认配对</button>
+          <button id="cancel-pair" class="quiet">取消</button>
+        </div>
+      </section>
+      <div id="devices" class="devices"></div>
+      <div class="columns">
+        <section class="card compact">
+          <h2>提醒记录</h2>
+          <div id="alerts"></div>
+        </section>
+        <section class="card compact">
+          <h2>这台设备的通知</h2>
+          <p class="muted" id="push-status"></p>
+          <div class="inline">
+            <button id="push-on" class="quiet" hidden>开启通知</button>
+            <button id="push-test" class="quiet" hidden>发送测试提醒</button>
+            <button id="push-off" class="quiet" hidden>关闭通知</button>
+          </div>
+        </section>
+      </div>
+      <details id="settings" class="card compact">
+        <summary>提醒设置</summary>
+        <form id="rule-form">
+          <div class="form-grid">
+            <label>监控设备<select name="monitorDeviceId"></select></label>
+            <label>时区<input name="timeZone" type="text" list="time-zones" required></label>
+            <datalist id="time-zones"></datalist>
+            <label>偏高阈值（%）<input name="highUsed" type="number" min="1" max="100" required></label>
+            <label>即将耗尽阈值（%）<input name="criticalUsed" type="number" min="1" max="100" required></label>
+            <label>超出当前周期进度（百分点）<input name="highLead" type="number" min="1" max="100" required></label>
+            <label>剩余 24–48 小时低于（%）<input name="low48" type="number" min="0" max="100" required></label>
+            <label>剩余 24 小时低于（%）<input name="low24" type="number" min="0" max="100" required></label>
+          </div>
+          <label class="check"><input name="highEnabled" type="checkbox">周用量偏高</label>
+          <label class="check"><input name="lowEnabled" type="checkbox">周用量偏低</label>
+          <label class="check"><input name="healthEnabled" type="checkbox">设备离线或登录失效</label>
+          <label class="check"><input name="quietHours" type="checkbox">偏低提醒仅在 09:30–21:30 发送</label>
+          <button type="submit" class="primary">保存设置</button>
+        </form>
+      </details>
+    </div>
+  </main>
+</body>
+</html>

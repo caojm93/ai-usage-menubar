@@ -1,0 +1,25 @@
+{
+  "name": "ai-usage-cloud-sync",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "account": "node tools/account.mjs",
+    "vapid": "web-push generate-vapid-keys --json",
+    "dev": "wrangler dev --test-scheduled",
+    "deploy": "wrangler deploy",
+    "check": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "web-push": "^3.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20251201.0",
+    "@types/web-push": "^3.6.4",
+    "http_ece": "1.2.0",
+    "miniflare": "5.20261207.1",
+    "typescript": "^5.9.3",
+    "wrangler": "^4.51.0"
+  }
+}

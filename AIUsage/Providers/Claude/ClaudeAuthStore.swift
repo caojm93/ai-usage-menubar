@@ -140,9 +140,23 @@ struct ClaudeAuthStore: Sendable {
         case .file:
             try files.writeText(credentialsPath(), text)
         case .keychainCurrentUser(let service):
-            try keychain.writeGenericPasswordForCurrentUser(service: service, value: text)
+            try keychain.writeGenericPasswordForCurrentUser(
+                service: service,
+                value: text,
+                context: KeychainAccessContext(
+                    caller: "ClaudeAuthStore.save(currentUser)",
+                    reason: "write refreshed Claude OAuth token via security add-generic-password -U"
+                )
+            )
         case .keychainLegacy(let service):
-            try keychain.writeGenericPassword(service: service, value: text)
+            try keychain.writeGenericPassword(
+                service: service,
+                value: text,
+                context: KeychainAccessContext(
+                    caller: "ClaudeAuthStore.save(legacy)",
+                    reason: "write refreshed legacy Claude OAuth token via security add-generic-password -U"
+                )
+            )
         }
         return true
     }
@@ -152,16 +166,34 @@ struct ClaudeAuthStore: Sendable {
         case .file:
             try files.readText(credentialsPath())
         case .keychainCurrentUser(let service):
-            try keychain.readGenericPasswordForCurrentUser(service: service)
+            try keychain.readGenericPasswordForCurrentUser(
+                service: service,
+                context: KeychainAccessContext(
+                    caller: "ClaudeAuthStore.storedText(currentUser)",
+                    reason: "re-read Claude Keychain JSON before merging refreshed OAuth token"
+                )
+            )
         case .keychainLegacy(let service):
-            try keychain.readGenericPassword(service: service)
+            try keychain.readGenericPassword(
+                service: service,
+                context: KeychainAccessContext(
+                    caller: "ClaudeAuthStore.storedText(legacy)",
+                    reason: "re-read legacy Claude Keychain JSON before merging refreshed OAuth token"
+                )
+            )
         }
     }
 
     private func loadKeychainCredentials() -> ClaudeCredentialState? {
         for service in keychainServiceCandidates() {
             do {
-                if let value = try keychain.readGenericPasswordForCurrentUser(service: service),
+                if let value = try keychain.readGenericPasswordForCurrentUser(
+                    service: service,
+                    context: KeychainAccessContext(
+                        caller: "ClaudeAuthStore.loadKeychainCredentials(currentUser)",
+                        reason: "read Claude Code OAuth credentials for current user"
+                    )
+                ),
                    let state = credentialState(
                     value,
                     source: .keychainCurrentUser(service: service)
@@ -173,7 +205,13 @@ struct ClaudeAuthStore: Sendable {
                 // dialog for the legacy entry of the same service.
                 continue
             }
-            if let value = try? keychain.readGenericPassword(service: service),
+            if let value = try? keychain.readGenericPassword(
+                service: service,
+                context: KeychainAccessContext(
+                    caller: "ClaudeAuthStore.loadKeychainCredentials(legacy)",
+                    reason: "read legacy Claude Code OAuth credentials (no current-user entry found)"
+                )
+            ),
                let state = credentialState(
                 value,
                 source: .keychainLegacy(service: service)

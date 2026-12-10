@@ -9,7 +9,10 @@ struct SettingsView: View {
     @Bindable var updateController: UpdateController
     var showDashboard: @MainActor () -> Void = {}
     var maxPanelHeight: CGFloat? = nil
+    var cloudSync: CloudSyncController? = nil
 
+    @State private var syncExpanded = false
+    @State private var syncPanelHeight: CGFloat = 34
     @State private var rowFrames = ProviderRowFrameStore()
     @State private var draggingProvider: ProviderID?
     @State private var measuredRowsHeight: CGFloat = 0
@@ -21,6 +24,12 @@ struct SettingsView: View {
                 header
                 providersSection
                 generalSection
+                if let cloudSync {
+                    CloudSyncSettingsView(sync: cloudSync, isExpanded: $syncExpanded)
+                        .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: {
+                            syncPanelHeight = $0
+                        }
+                }
                 footer
             }
         }
@@ -100,7 +109,8 @@ struct SettingsView: View {
 
     private var maxProviderRowsHeight: CGFloat? {
         guard let maxPanelHeight else { return nil }
-        return max(320, maxPanelHeight - 280)
+        let syncHeight = cloudSync == nil ? 0 : syncPanelHeight
+        return max(140, maxPanelHeight - 280 - syncHeight)
     }
 
     private func providerRowsContent(

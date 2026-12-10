@@ -8,8 +8,8 @@ adaptive
 
 <!--
 Impeccable 4.0.2 has no macOS platform token. `adaptive` is used only to route
-future work through native guidance instead of web guidance. AI Usage is a
-native macOS-only product; this is not a cross-platform commitment.
+future work through native guidance. The macOS app is the collector and
+primary client. The optional self-hosted dashboard supports phones and computers.
 -->
 
 ## Users
@@ -31,9 +31,9 @@ stable and nearly idle in the background.
 
 AI Usage is a focused native utility, not an analytics dashboard. It reuses the
 local sign-ins already created by the supported tools and requests quota data
-directly from each provider's first-party endpoint. It
-requires no AI Usage account, API key, local server, telemetry, usage-history
-database, or background transcript scanning.
+directly from each provider's first-party endpoint. Local use requires only
+the Agent sign-ins. Optional cloud sync uses an account on the user's
+Cloudflare deployment to view quota readings and receive weekly alerts.
 
 ## Operating Context
 
@@ -63,9 +63,9 @@ database, or background transcript scanning.
 - A session with a known start shows when it will run out at its average
   pace since it started, only when that comes before its reset, and is marked
   with an hourglass in the panel and the menu bar. The estimate comes from
-  the current reading alone; no usage history is kept. Windows of a day or
-  longer have no estimate: their pace depends on when the user works, which
-  AI Usage does not know and does not ask.
+  the current reading alone. Longer windows have no exhaustion estimate.
+  The optional cloud service evaluates configured thresholds using the
+  provider's weekly reset time.
 - Automatic menu-bar selection compares the selected primary period across
   available providers. A pinned provider may fall back to its other primary
   period when the selected one is absent, but never to a Spark-specific quota.
@@ -75,9 +75,10 @@ database, or background transcript scanning.
 - Credentials are discovered locally and used only with the corresponding
   first-party provider. Secrets must never be printed, logged, or sent to any
   other service.
-- AI Usage creates no usage cache or history of its own. Provider credential
-  rotations may be written back to the existing local credential store when
-  required to keep the user's CLI session valid.
+- The app keeps readings in memory. When enabled, the user's Cloudflare
+  service stores selected quota data and status, including a 30-day hourly
+  history. Provider credential rotations may be written to the existing local
+  credential store to keep the user's CLI session valid.
 - macOS 26 or newer is required. The app is implemented natively with SwiftUI
   and AppKit and distributed as a universal `arm64`/`x86_64` application.
 - Low idle CPU use, small memory footprint, fast startup, stability, and a

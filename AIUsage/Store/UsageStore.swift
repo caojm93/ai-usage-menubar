@@ -46,6 +46,10 @@ final class UsageStore {
     private(set) var lastSuccessfulRefreshAt: Date?
     private(set) var refreshInterval: RefreshIntervalOption
 
+    private(set) var attemptedAtByProvider: [ProviderID: Date] = [:]
+    @ObservationIgnored var onUsageChange: (() -> Void)?
+    @ObservationIgnored private var localCollectionEnabled = true
+
     private let providers: [any UsageProvider]
     private let availabilityChecker: any ProviderAvailabilityChecking
     private var cadenceTask: Task<Void, Never>?
@@ -82,15 +86,28 @@ final class UsageStore {
     }
 
     func start() {
-        guard cadenceTask == nil else { return }
+        guard localCollectionEnabled, cadenceTask == nil else { return }
         LoginShellEnvironment.shared.prewarm()
-        cadenceTask = makeCadenceTask(refreshImmediately: true)
+        cadenceTask = makeCadenceTask(
+            refreshImmediately: true,
+            initialTrigger: "app_start"
+        )
     }
 
     func stop() {
         cadenceTask?.cancel()
         cadenceTask = nil
         cancelRefresh()
+    }
+
+    func setLocalCollectionEnabled(_ enabled: Bool) {
+        guard localCollectionEnabled != enabled else { return }
+        localCollectionEnabled = enabled
+        if enabled {
+            start()
+        } else {
+            stop()
+        }
     }
 
     func setTrackedProviders(_ providers: Set<ProviderID>) {
@@ -102,13 +119,15 @@ final class UsageStore {
             states[provider]?.isRefreshing = false
         }
 
+        onUsageChange?()
         guard cadenceTask != nil else { return }
         cadenceTask?.cancel()
         cadenceTask = nil
         cancelRefresh()
         cadenceTask = makeCadenceTask(
             refreshImmediately: !newlyEnabled.isEmpty,
-            initialProviderIDs: newlyEnabled.isEmpty ? nil : newlyEnabled
+            initialProviderIDs: newlyEnabled.isEmpty ? nil : newlyEnabled,
+            initialTrigger: "provider_enabled"
         )
     }
 
@@ -122,13 +141,21 @@ final class UsageStore {
     }
 
     func refreshNow() {
+        guard localCollectionEnabled else { return }
         cadenceTask?.cancel()
         cadenceTask = nil
         cancelRefresh()
-        cadenceTask = makeCadenceTask(refreshImmediately: true)
+        cadenceTask = makeCadenceTask(
+            refreshImmediately: true,
+            initialTrigger: "manual_refresh"
+        )
     }
 
-    func refresh(providerIDs requestedProviderIDs: Set<ProviderID>? = nil) async {
+    func refresh(
+        providerIDs requestedProviderIDs: Set<ProviderID>? = nil,
+        trigger: String = "manual_or_direct"
+    ) async {
+        guard localCollectionEnabled else { return }
         if let refreshTask {
             await refreshTask.value
             return
@@ -162,24 +189,28 @@ final class UsageStore {
             ) { group in
                 for provider in effectiveProviders {
                     group.addTask {
-                        do {
-                            return FetchResult(
-                                provider: provider.id,
-                                result: .success(try await provider.fetch())
-                            )
-                        } catch let failure as ProviderFailure {
-                            return FetchResult(
-                                provider: provider.id,
-                                result: .failure(failure)
-                            )
-                        } catch {
-                            return FetchResult(
-                                provider: provider.id,
-                                result: .failure(ProviderFailure(
-                                    .transient,
-                                    "\(provider.id.displayName) could not be refreshed."
-                                ))
-                            )
+                        await KeychainPromptScope.$trigger.withValue(trigger) {
+                            await KeychainPromptScope.$provider.withValue(provider.id.rawValue) {
+                                do {
+                                    return FetchResult(
+                                        provider: provider.id,
+                                        result: .success(try await provider.fetch())
+                                    )
+                                } catch let failure as ProviderFailure {
+                                    return FetchResult(
+                                        provider: provider.id,
+                                        result: .failure(failure)
+                                    )
+                                } catch {
+                                    return FetchResult(
+                                        provider: provider.id,
+                                        result: .failure(ProviderFailure(
+                                            .transient,
+                                            "\(provider.id.displayName) could not be refreshed."
+                                        ))
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -318,7 +349,8 @@ final class UsageStore {
     }
 
     private func applyFetchResults(_ fetchResults: [FetchResult]) {
-        lastAttemptAt = Date()
+        let completedAt = Date()
+        lastAttemptAt = completedAt
         var successfulDates: [Date] = []
 
         for fetchResult in fetchResults {
@@ -342,11 +374,13 @@ final class UsageStore {
                 state.failure = failure
             }
             states[fetchResult.provider] = state
+            attemptedAtByProvider[fetchResult.provider] = completedAt
         }
 
         if let latest = successfulDates.max() {
             lastSuccessfulRefreshAt = latest
         }
+        onUsageChange?()
     }
 
     private func cancelRefresh() {
@@ -357,12 +391,16 @@ final class UsageStore {
 
     private func makeCadenceTask(
         refreshImmediately: Bool,
-        initialProviderIDs: Set<ProviderID>? = nil
+        initialProviderIDs: Set<ProviderID>? = nil,
+        initialTrigger: String = "app_start"
     ) -> Task<Void, Never> {
         let duration = refreshInterval.duration
         return Task { [weak self, duration] in
             if refreshImmediately {
-                await self?.refresh(providerIDs: initialProviderIDs)
+                await self?.refresh(
+                    providerIDs: initialProviderIDs,
+                    trigger: initialTrigger
+                )
             }
             while !Task.isCancelled {
                 do {
@@ -371,7 +409,7 @@ final class UsageStore {
                     return
                 }
                 guard !Task.isCancelled else { return }
-                await self?.refresh()
+                await self?.refresh(trigger: "periodic_timer")
             }
         }
     }

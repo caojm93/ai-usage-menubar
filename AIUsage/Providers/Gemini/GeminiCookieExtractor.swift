@@ -532,38 +532,86 @@ struct GeminiSafeStorageKeyReader: Sendable {
             account: account,
             interactive: interactive
         )
+        let cacheStatus: String
         if let cached = Self.cache.withLock({ store -> CacheEntry? in
-            store = store.filter { $0.value.expiresAt > now }
-            return store[key]
+            if let entry = store[key], entry.expiresAt > now {
+                return entry
+            }
+            return nil
         }) {
             return cached.passphrase
+        } else {
+            cacheStatus = Self.cache.withLock { store -> String in
+                if let expired = store.removeValue(forKey: key) {
+                    let age = max(0, Int(now.timeIntervalSince(expired.expiresAt).rounded()))
+                    return "expired(over=\(age)s)"
+                }
+                return "cold_miss"
+            }
         }
 
-        let context = LAContext()
-        context.interactionNotAllowed = !interactive
+        let silentQuery = Self.makeQuery(
+            service: service,
+            account: account,
+            interactionNotAllowed: true
+        )
+        var silentItem: CFTypeRef?
+        let silentStatus = SecItemCopyMatching(silentQuery as CFDictionary, &silentItem)
 
-        var query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-            kSecReturnData as String: true,
-            kSecUseAuthenticationContext as String: context
-        ]
-        if let account, !account.isEmpty {
-            query[kSecAttrAccount as String] = account
-        }
-
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
         let resolved: String?
-        if status == errSecSuccess,
-           let data = item as? Data,
+        if silentStatus == errSecSuccess,
+           let data = silentItem as? Data,
            let text = String(data: data, encoding: .utf8)?
                .trimmingCharacters(in: .whitespacesAndNewlines),
            !text.isEmpty {
             resolved = text
-        } else {
+        } else if silentStatus == errSecItemNotFound || !interactive {
             resolved = nil
+        } else {
+            let promptToken = KeychainPromptLogger.shared.beginPrompt(
+                context: KeychainAccessContext(
+                    caller: "GeminiSafeStorageKeyReader.passphrase",
+                    reason: "decrypt browser Safe Storage cookies for interactive Gemini import"
+                ),
+                method: "SecItemCopyMatching (interactive=true)",
+                service: service,
+                account: account,
+                cacheReason: cacheStatus,
+                silentCheck: KeychainPromptLogger.describeOSStatus(silentStatus)
+            )
+            let interactiveQuery = Self.makeQuery(
+                service: service,
+                account: account,
+                interactionNotAllowed: false
+            )
+            var item: CFTypeRef?
+            let status = SecItemCopyMatching(interactiveQuery as CFDictionary, &item)
+            let elapsedMs = max(0, Int((Date().timeIntervalSince(promptToken.startedAt) * 1_000).rounded()))
+            if status == errSecSuccess,
+               let data = item as? Data,
+               let text = String(data: data, encoding: .utf8)?
+                   .trimmingCharacters(in: .whitespacesAndNewlines),
+               !text.isEmpty {
+                resolved = text
+                KeychainPromptLogger.shared.endPrompt(
+                    promptToken,
+                    outcome: "success",
+                    likelyDialogShown: KeychainPromptLogger.isLikelyDialogOutcome(
+                        elapsedMs: elapsedMs,
+                        osStatus: status
+                    )
+                )
+            } else {
+                resolved = nil
+                KeychainPromptLogger.shared.endPrompt(
+                    promptToken,
+                    outcome: "status=\(KeychainPromptLogger.describeOSStatus(status))",
+                    likelyDialogShown: KeychainPromptLogger.isLikelyDialogOutcome(
+                        elapsedMs: elapsedMs,
+                        osStatus: status
+                    )
+                )
+            }
         }
 
         let ttl: TimeInterval = resolved != nil ? 6 * 3_600 : 30 * 60
@@ -585,6 +633,27 @@ struct GeminiSafeStorageKeyReader: Sendable {
             }
         }
         return resolved
+    }
+
+    private static func makeQuery(
+        service: String,
+        account: String?,
+        interactionNotAllowed: Bool
+    ) -> [String: Any] {
+        let context = LAContext()
+        context.interactionNotAllowed = interactionNotAllowed
+
+        var query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+            kSecReturnData as String: true,
+            kSecUseAuthenticationContext as String: context
+        ]
+        if let account, !account.isEmpty {
+            query[kSecAttrAccount as String] = account
+        }
+        return query
     }
 }
 

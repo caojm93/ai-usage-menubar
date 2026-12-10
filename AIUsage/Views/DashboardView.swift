@@ -14,6 +14,7 @@ struct DashboardView: View {
     var providerOrder: [ProviderID] = ProviderID.allCases
     var now: Date? = nil
     var maxPanelHeight: CGFloat? = nil
+    var cloudSync: CloudSyncController? = nil
 
     var body: some View {
         let _ = appLanguage
@@ -25,7 +26,8 @@ struct DashboardView: View {
             usageDisplayMode: $usageDisplayMode,
             providerOrder: providerOrder,
             now: now,
-            maxPanelHeight: maxPanelHeight
+            maxPanelHeight: maxPanelHeight,
+            cloudSync: cloudSync
         )
         .safeAreaBar(edge: .bottom, spacing: 0) {
             GlassEffectContainer(spacing: 10) {
@@ -50,12 +52,12 @@ struct DashboardView: View {
                     .foregroundStyle(freshnessTint)
 
                 Group {
-                    if let updated = store.lastSuccessfulRefreshAt {
+                    if let updated = displayedRefreshDate {
                         HStack(spacing: 3) {
                             Text(L10n.tr("Updated"))
                             Text(updated, style: .relative)
                         }
-                    } else if store.lastAttemptAt != nil {
+                    } else if cloudSync?.usesRemoteSource == true || store.lastAttemptAt != nil {
                         Text(L10n.tr("Not updated"))
                     } else {
                         Text(L10n.tr("Waiting to refresh"))
@@ -82,7 +84,11 @@ struct DashboardView: View {
 
             HStack(spacing: 0) {
                 Button {
-                    store.refreshNow()
+                    if cloudSync?.usesRemoteSource == true {
+                        cloudSync?.requestSync()
+                    } else {
+                        store.refreshNow()
+                    }
                 } label: {
                     RefreshButtonLabel(isRefreshing: isRefreshing)
                 }
@@ -113,16 +119,24 @@ struct DashboardView: View {
         .padding(.bottom, 7)
     }
 
+    private var displayedRefreshDate: Date? {
+        if let cloudSync, cloudSync.usesRemoteSource {
+            return cloudSync.selectedDevice?.providers.compactMap(\.fetchedAt).max()
+        }
+        return store.lastSuccessfulRefreshAt
+    }
+
     private var freshnessSymbol: String {
-        store.lastSuccessfulRefreshAt == nil ? "clock" : "checkmark.circle.fill"
+        displayedRefreshDate == nil ? "clock" : "checkmark.circle.fill"
     }
 
     private var freshnessTint: Color {
-        store.lastSuccessfulRefreshAt == nil ? .secondary : UsagePalette.success
+        displayedRefreshDate == nil ? .secondary : UsagePalette.success
     }
 
     private var isRefreshing: Bool {
-        store.states.values.contains(where: \.isRefreshing)
+        if cloudSync?.usesRemoteSource == true { return cloudSync?.isSyncing == true }
+        return store.states.values.contains(where: \.isRefreshing)
     }
 }
 
@@ -179,6 +193,7 @@ struct DashboardContentView: View {
     var providerOrder: [ProviderID] = ProviderID.allCases
     var now: Date? = nil
     var maxPanelHeight: CGFloat? = nil
+    var cloudSync: CloudSyncController? = nil
 
     @State private var measuredRowsHeight: CGFloat = 0
 
@@ -223,8 +238,16 @@ struct DashboardContentView: View {
 
     private var providerRowsContent: some View {
         VStack(spacing: 8) {
+            if cloudSync?.usesRemoteSource == true && visibleProviders.isEmpty {
+                ContentUnavailableView(
+                    L10n.tr("No remote readings yet"),
+                    systemImage: "desktopcomputer",
+                    description: Text(cloudSync?.errorMessage ?? L10n.tr("Pair a collector Mac to see its usage here."))
+                )
+                .frame(maxWidth: .infinity)
+            }
             ForEach(visibleProviders) { provider in
-                if let state = store.states[provider] {
+                if let state = displayedState(for: provider) {
                     ProviderSectionView(
                         state: state,
                         displayMode: usageDisplayMode,
@@ -236,7 +259,17 @@ struct DashboardContentView: View {
     }
 
     private var visibleProviders: [ProviderID] {
-        providerOrder.filter(store.isProviderVisibleInDashboard)
+        if cloudSync?.usesRemoteSource == true {
+            return providerOrder.filter { displayedState(for: $0) != nil }
+        }
+        return providerOrder.filter(store.isProviderVisibleInDashboard)
+    }
+
+    private func displayedState(for provider: ProviderID) -> ProviderState? {
+        if let cloudSync, cloudSync.usesRemoteSource {
+            return cloudSync.selectedDevice?.state(for: provider, now: now ?? Date())
+        }
+        return store.states[provider]
     }
 
     private var header: some View {
@@ -245,6 +278,31 @@ struct DashboardContentView: View {
                 .font(.headline.weight(.semibold))
 
             Spacer()
+
+            if let cloudSync, let role = cloudSync.connection?.role, role != .collector {
+                Menu {
+                    if role == .hybrid {
+                        Button(L10n.tr("This Mac")) { cloudSync.source = nil }
+                    } else {
+                        Button(L10n.tr("Default collector")) { cloudSync.source = nil }
+                    }
+                    ForEach(cloudSync.remoteDevices) { device in
+                        Button(device.name) { cloudSync.source = device.id }
+                    }
+                } label: {
+                    Label(
+                        cloudSync.usesRemoteSource
+                            ? cloudSync.selectedDevice?.name ?? L10n.tr("Remote Mac")
+                            : L10n.tr("This Mac"),
+                        systemImage: cloudSync.usesRemoteSource ? "desktopcomputer" : "laptopcomputer"
+                    )
+                    .lineLimit(1)
+                }
+                .controlSize(.mini)
+                .menuStyle(.borderlessButton)
+                .frame(maxWidth: 150, alignment: .trailing)
+                .accessibilityLabel(L10n.tr("Usage data source"))
+            }
 
             Text(AppVersion.displayText)
                 .font(.system(size: 10.5, weight: .medium))

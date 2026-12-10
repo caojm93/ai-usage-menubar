@@ -4,6 +4,7 @@ import Foundation
 final class AppServices {
     let preferences: AppPreferences
     let store: UsageStore
+    let cloudSync: CloudSyncController
     let launchAtLogin: LaunchAtLoginController
     let updateController: UpdateController
 
@@ -14,6 +15,7 @@ final class AppServices {
             refreshInterval: preferences.refreshInterval,
             trackedProviderIDs: preferences.trackedProviderIDs
         )
+        cloudSync = CloudSyncController(store: store, defaults: defaults)
         launchAtLogin = LaunchAtLoginController()
         updateController = UpdateController(startingUpdater: startingUpdater)
     }

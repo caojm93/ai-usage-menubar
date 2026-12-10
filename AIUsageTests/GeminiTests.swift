@@ -395,7 +395,7 @@ final class GeminiTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(status, kCCSuccess)
+        XCTAssertEqual(status, CCCryptorStatus(kCCSuccess))
         outData.count = outLength
         return Data([0x76, 0x31, 0x30]) + outData
     }

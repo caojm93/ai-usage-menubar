@@ -376,6 +376,7 @@ final class MenuBarController: NSObject {
     private let preferences: AppPreferences
     private let launchAtLogin: LaunchAtLoginController
     private let updateController: UpdateController
+    private let cloudSync: CloudSyncController?
     private let statusBar: NSStatusBar
     private let application: any ApplicationActivating
 
@@ -409,6 +410,7 @@ final class MenuBarController: NSObject {
         preferences: AppPreferences,
         launchAtLogin: LaunchAtLoginController,
         updateController: UpdateController,
+        cloudSync: CloudSyncController? = nil,
         statusBar: NSStatusBar = .system,
         application: any ApplicationActivating = NSApplication.shared
     ) {
@@ -416,6 +418,7 @@ final class MenuBarController: NSObject {
         self.preferences = preferences
         self.launchAtLogin = launchAtLogin
         self.updateController = updateController
+        self.cloudSync = cloudSync
         self.statusBar = statusBar
         self.application = application
         super.init()
@@ -441,6 +444,7 @@ final class MenuBarController: NSObject {
 
         trackMenuBarState()
         store.start()
+        cloudSync?.start()
 
         prewarmTask = Task { @MainActor [weak self] in
             await Task.yield()
@@ -456,6 +460,7 @@ final class MenuBarController: NSObject {
         prewarmTask = nil
         idleMeasureTask?.cancel()
         idleMeasureTask = nil
+        cloudSync?.stop()
         store.stop()
         closePanel(suppressNextToggle: false)
         releasePanel()
@@ -579,6 +584,7 @@ final class MenuBarController: NSObject {
             preferences: preferences,
             launchAtLogin: launchAtLogin,
             updateController: updateController,
+            cloudSync: cloudSync,
             openSettings: { [weak self] in
                 DispatchQueue.main.async {
                     self?.showSettings()
@@ -607,6 +613,7 @@ final class MenuBarController: NSObject {
             preferences: preferences,
             launchAtLogin: launchAtLogin,
             updateController: updateController,
+            cloudSync: cloudSync,
             showDashboard: { [weak self] in
                 DispatchQueue.main.async {
                     self?.showDashboard()
@@ -1040,10 +1047,13 @@ final class MenuBarController: NSObject {
             _ = preferences.providerOrder
             _ = store.states
             return (
-                groups: store.menuBarProviderReadings(
+                groups: cloudSync?.usesRemoteSource == true
+                    ? cloudSync?.menuBarGroups(preferences: preferences, now: Date()) ?? []
+                    : store.menuBarProviderReadings(
                     for: preferences.menuBarProviderConfigurations,
                     displayMode: preferences.usageDisplayMode
                 ),
+                source: cloudSync?.selectedDevice?.name,
                 trackedProviders: preferences.trackedProviderIDs,
                 refreshInterval: preferences.refreshInterval
             )
@@ -1055,7 +1065,7 @@ final class MenuBarController: NSObject {
 
         store.setTrackedProviders(state.trackedProviders)
         store.setRefreshInterval(state.refreshInterval)
-        updateStatusItem(with: state.groups)
+        updateStatusItem(with: state.groups, source: state.source)
 
         dashboardHeightDirty = true
         settingsHeightDirty = true
@@ -1064,14 +1074,15 @@ final class MenuBarController: NSObject {
         }
     }
 
-    private func updateStatusItem(with groups: [MenuBarProviderReadings]) {
+    private func updateStatusItem(with groups: [MenuBarProviderReadings], source: String?) {
         guard let button = statusItem?.button else { return }
 
         let collectionPresentation = MenuBarReadingsPresentation(
             groups: groups
         )
-        button.toolTip = collectionPresentation.accessibilityLabel
-        button.setAccessibilityLabel(collectionPresentation.accessibilityLabel)
+        let label = [source, collectionPresentation.accessibilityLabel].compactMap { $0 }.joined(separator: " · ")
+        button.toolTip = label
+        button.setAccessibilityLabel(label)
 
         guard !groups.isEmpty else {
             button.attributedTitle = NSAttributedString()
@@ -1137,6 +1148,7 @@ private struct DashboardHostView: View {
     @Bindable var preferences: AppPreferences
     let launchAtLogin: LaunchAtLoginController
     @Bindable var updateController: UpdateController
+    let cloudSync: CloudSyncController?
     let openSettings: @MainActor () -> Void
     let onHeightChange: @MainActor (CGFloat) -> Void
 
@@ -1153,7 +1165,8 @@ private struct DashboardHostView: View {
             openSettings: openSettings,
             providerOrder: preferences.providerOrder,
             now: clockState.now,
-            maxPanelHeight: clockState.maxPanelHeight
+            maxPanelHeight: clockState.maxPanelHeight,
+            cloudSync: cloudSync
         )
         .environment(\.appLanguage, language)
         .environment(\.locale, language.resolvedLocale)
@@ -1171,6 +1184,7 @@ private struct SettingsHostView: View {
     @Bindable var preferences: AppPreferences
     @Bindable var launchAtLogin: LaunchAtLoginController
     @Bindable var updateController: UpdateController
+    let cloudSync: CloudSyncController?
     let showDashboard: @MainActor () -> Void
     let onHeightChange: @MainActor (CGFloat) -> Void
 
@@ -1182,7 +1196,8 @@ private struct SettingsHostView: View {
             launchAtLogin: launchAtLogin,
             updateController: updateController,
             showDashboard: showDashboard,
-            maxPanelHeight: clockState.maxPanelHeight
+            maxPanelHeight: clockState.maxPanelHeight,
+            cloudSync: cloudSync
         )
         .environment(\.appLanguage, language)
         .environment(\.locale, language.resolvedLocale)

@@ -37,7 +37,11 @@ struct AntigravityAuthStore: Sendable {
                 guard let secret = try SystemKeychainCache.shared.read(
                     service: "gemini",
                     account: "antigravity",
-                    processRunner: runner
+                    processRunner: runner,
+                    context: KeychainAccessContext(
+                        caller: "AntigravityAuthStore.load",
+                        reason: "read Antigravity Keychain credentials (cached disk access token absent or refused)"
+                    )
                 ) else {
                     return nil
                 }
@@ -75,7 +79,13 @@ struct AntigravityAuthStore: Sendable {
 
     func invalidateKeychainCache() {
         if runner is SystemProcessRunner {
-            SystemKeychainCache.shared.invalidate(service: "gemini")
+            SystemKeychainCache.shared.invalidate(
+                service: "gemini",
+                context: KeychainAccessContext(
+                    caller: "AntigravityAuthStore.invalidateKeychainCache",
+                    reason: "cloud API refused token; invalidated Antigravity Keychain cache"
+                )
+            )
         }
     }
 

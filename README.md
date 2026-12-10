@@ -42,10 +42,8 @@ one glance away: what's left of every session and weekly limit, when each one
 resets, and how many banked resets you can still spend. It reuses the logins
 your tools already have, so there is nothing to set up.
 
-- **Nothing to set up.** No account, API key, or password. If you're signed in
-  to a tool, AI Usage can read its limits.
-- **Private.** It talks only to each provider's own usage endpoint. No
-  analytics, no servers of ours, no usage history.
+- **Local by default.** If you're signed in to a tool, AI Usage can read its limits immediately.
+- **Optional cloud sync.** Link a remote Mac to your own Cloudflare service, view its quota from another device, and get weekly alerts. See [Cloud Sync](cloud-sync/README.md).
 - **Light.** Measured at 0.0% CPU between refreshes. The panel is released as
   soon as it closes.
 - **Native.** SwiftUI and Liquid Glass in light and dark, with signed automatic
@@ -122,15 +120,10 @@ time.
 
 ## Privacy
 
-- AI Usage reads the credentials your tools already saved on this Mac. It never
-  asks for a key, a password, or an account.
-- Requests go only to each provider's own usage endpoint. There is no AI Usage
-  server, analytics, or telemetry.
-- Tokens are never printed, logged, or sent anywhere else.
-- It's read-only. Resets are shown but never redeemed, and nothing in your
-  accounts changes.
-- Usage lives in memory and isn't kept across launches. When a refresh fails,
-  the last values stay visible and are marked stale.
+- Agent credentials stay on the Mac. They are used only for requests to the provider that issued them.
+- The default setup keeps usage in memory. When a refresh fails temporarily, the last reading is marked stale.
+- If you enable [Cloud Sync](cloud-sync/README.md), your Cloudflare service stores selected quota readings, timestamps, and provider status. You can delete a collector's cloud data by unpairing it.
+- AI Usage displays banked resets without redeeming them.
 
 The exact provider contracts are documented in
 [docs/provider-contracts.md](docs/provider-contracts.md).

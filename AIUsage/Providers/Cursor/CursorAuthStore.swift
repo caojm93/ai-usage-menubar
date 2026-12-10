@@ -64,13 +64,19 @@ struct CursorAuthStore: Sendable {
         if sqliteAccess != nil || sqliteRefresh != nil {
             // Paid/pro SQLite sessions never need Keychain at all; avoid prompting.
             if membership == "free" {
-                let keychainAccess = keychainValue(Self.accessTokenService)
+                let keychainAccess = keychainValue(
+                    Self.accessTokenService,
+                    reason: "check Cursor CLI access token for free SQLite session subject mismatch"
+                )
                 let subjectsDiffer =
                     tokenSubject(sqliteAccess) != nil &&
                     tokenSubject(keychainAccess) != nil &&
                     tokenSubject(sqliteAccess) != tokenSubject(keychainAccess)
                 if subjectsDiffer {
-                    let keychainRefresh = keychainValue(Self.refreshTokenService)
+                    let keychainRefresh = keychainValue(
+                        Self.refreshTokenService,
+                        reason: "read Cursor CLI refresh token after free SQLite subject mismatch"
+                    )
                     return .session(CursorAuthState(
                         accessToken: keychainAccess,
                         refreshToken: keychainRefresh,
@@ -85,8 +91,17 @@ struct CursorAuthStore: Sendable {
             ))
         }
 
-        let keychainAccess = keychainValue(Self.accessTokenService)
-        let keychainRefresh = keychainValue(Self.refreshTokenService)
+        let fallbackReason = editorLoginIsSealed
+            ? "fallback to Cursor CLI Keychain token (editor SQLite login is sealed)"
+            : "fallback to Cursor CLI Keychain token (no editor SQLite login found)"
+        let keychainAccess = keychainValue(
+            Self.accessTokenService,
+            reason: fallbackReason
+        )
+        let keychainRefresh = keychainValue(
+            Self.refreshTokenService,
+            reason: fallbackReason
+        )
         guard keychainAccess != nil || keychainRefresh != nil else {
             return editorLoginIsSealed ? .sealedEditorLogin : .signedOut
         }
@@ -133,9 +148,13 @@ struct CursorAuthStore: Sendable {
         return Self.nonempty(value)
     }
 
-    private func keychainValue(_ service: String) -> String? {
+    private func keychainValue(_ service: String, reason: String) -> String? {
         guard let value = try? keychain.readGenericPassword(
-            service: service
+            service: service,
+            context: KeychainAccessContext(
+                caller: "CursorAuthStore.keychainValue",
+                reason: reason
+            )
         ) else {
             return nil
         }

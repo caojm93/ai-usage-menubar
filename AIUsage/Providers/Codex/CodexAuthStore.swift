@@ -67,7 +67,13 @@ struct CodexAuthStore: Sendable {
 
     func loadKeychainAuth() -> CodexAuthState? {
         guard
-            let text = try? keychain.readGenericPassword(service: Self.keychainService),
+            let text = try? keychain.readGenericPassword(
+                service: Self.keychainService,
+                context: KeychainAccessContext(
+                    caller: "CodexAuthStore.loadKeychainAuth",
+                    reason: "read Codex ChatGPT OAuth credentials from Keychain"
+                )
+            ),
             let auth = Self.parseAuth(text),
             Self.hasTokenLikeAuth(auth)
         else {
@@ -113,7 +119,14 @@ struct CodexAuthStore: Sendable {
         case .file(let path):
             try files.writeText(path, text)
         case .keychain:
-            try keychain.writeGenericPassword(service: Self.keychainService, value: text)
+            try keychain.writeGenericPassword(
+                service: Self.keychainService,
+                value: text,
+                context: KeychainAccessContext(
+                    caller: "CodexAuthStore.save",
+                    reason: "write refreshed Codex OAuth token via security add-generic-password -U"
+                )
+            )
         }
         return true
     }

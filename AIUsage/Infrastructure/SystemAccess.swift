@@ -290,11 +290,36 @@ final class SystemKeychainCache: @unchecked Sendable {
         case value(String)
         case notFound
         case failed
+
+        var label: String {
+            switch self {
+            case .value: "value"
+            case .notFound: "notFound"
+            case .failed: "failed"
+            }
+        }
     }
 
     private struct Entry: Sendable {
         let outcome: CachedOutcome
+        let storedAt: Date
         let expiresAt: Date
+    }
+
+    private struct InvalidationRecord: Sendable {
+        let at: Date
+        let caller: String
+        let reason: String
+    }
+
+    private struct CacheStore: Sendable {
+        var entries: [CacheKey: Entry] = [:]
+        var invalidations: [String: InvalidationRecord] = [:]
+    }
+
+    private enum CacheLookupResult: Sendable {
+        case hit(CachedOutcome)
+        case miss(reason: String)
     }
 
     private static let itemNotFoundExitCode: Int32 = 44
@@ -302,7 +327,7 @@ final class SystemKeychainCache: @unchecked Sendable {
     private static let notFoundTTL: TimeInterval = 5 * 60
     private static let failureCooldownTTL: TimeInterval = 30 * 60
 
-    private let state = OSAllocatedUnfairLock(initialState: [CacheKey: Entry]())
+    private let state = OSAllocatedUnfairLock(initialState: CacheStore())
     /// Serializes `/usr/bin/security` invocations so at most one Keychain
     /// authorization prompt can appear at a time.
     private let promptLock = NSLock()
@@ -310,15 +335,22 @@ final class SystemKeychainCache: @unchecked Sendable {
     func read(
         service: String,
         account: String?,
-        processRunner: ProcessRunning
+        processRunner: ProcessRunning,
+        context: KeychainAccessContext = .unspecified,
+        promptLogger: KeychainPromptLogger = .shared
     ) throws -> String? {
         let key = CacheKey(service: service, account: account)
-        if let cached = cachedOutcome(for: key) {
+        let initialCacheReason: String
+        switch lookupCache(for: key) {
+        case .hit(let cached):
             return try resolve(cached)
+        case .miss(let reason):
+            initialCacheReason = reason
         }
 
         // Fast non-interactive check: returns immediately with zero dialog
         // when the item is absent or already readable without prompting.
+        let silentFailureStatus: OSStatus
         switch silentKeychainLookup(service: service, account: account) {
         case .found(let secret):
             store(.value(secret), for: key, ttl: Self.valueTTL)
@@ -326,8 +358,8 @@ final class SystemKeychainCache: @unchecked Sendable {
         case .notFound:
             store(.notFound, for: key, ttl: Self.notFoundTTL)
             return nil
-        case .needsInteractive:
-            break
+        case .needsInteractive(let status):
+            silentFailureStatus = status
         }
 
         promptLock.lock()
@@ -335,8 +367,12 @@ final class SystemKeychainCache: @unchecked Sendable {
 
         // Re-check cache in case another provider just read the same item
         // while we were waiting on `promptLock`.
-        if let cached = cachedOutcome(for: key) {
+        let cacheReason: String
+        switch lookupCache(for: key) {
+        case .hit(let cached):
             return try resolve(cached)
+        case .miss(let reason):
+            cacheReason = reason == "cold_miss" ? initialCacheReason : reason
         }
 
         var arguments = ["find-generic-password"]
@@ -345,48 +381,124 @@ final class SystemKeychainCache: @unchecked Sendable {
         }
         arguments.append(contentsOf: ["-s", service, "-w"])
 
-        let result = try processRunner.run(
-            executable: "/usr/bin/security",
-            arguments: arguments,
-            environment: [:],
-            timeout: 30
+        let promptToken = promptLogger.beginPrompt(
+            context: context,
+            method: "/usr/bin/security find-generic-password",
+            service: service,
+            account: account,
+            cacheReason: cacheReason,
+            silentCheck: KeychainPromptLogger.describeOSStatus(silentFailureStatus)
         )
+
+        let result: ProcessResult
+        do {
+            result = try processRunner.run(
+                executable: "/usr/bin/security",
+                arguments: arguments,
+                environment: [:],
+                timeout: 30
+            )
+        } catch {
+            let elapsedMs = max(0, Int((Date().timeIntervalSince(promptToken.startedAt) * 1_000).rounded()))
+            promptLogger.endPrompt(
+                promptToken,
+                outcome: "error(\(error.localizedDescription))",
+                likelyDialogShown: KeychainPromptLogger.isLikelyDialogOutcome(elapsedMs: elapsedMs)
+            )
+            throw error
+        }
+
+        let elapsedMs = max(0, Int((Date().timeIntervalSince(promptToken.startedAt) * 1_000).rounded()))
         guard result.succeeded else {
             if result.exitCode == Self.itemNotFoundExitCode {
+                promptLogger.endPrompt(
+                    promptToken,
+                    outcome: "not_found(exit=\(result.exitCode))",
+                    likelyDialogShown: KeychainPromptLogger.isLikelyDialogOutcome(
+                        elapsedMs: elapsedMs,
+                        exitCode: result.exitCode
+                    )
+                )
                 store(.notFound, for: key, ttl: Self.notFoundTTL)
                 return nil
             }
+            promptLogger.endPrompt(
+                promptToken,
+                outcome: "failed(exit=\(result.exitCode))",
+                likelyDialogShown: KeychainPromptLogger.isLikelyDialogOutcome(
+                    elapsedMs: elapsedMs,
+                    exitCode: result.exitCode
+                )
+            )
             store(.failed, for: key, ttl: Self.failureCooldownTTL)
             throw KeychainError.readFailed
         }
 
         let value = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else {
+            promptLogger.endPrompt(
+                promptToken,
+                outcome: "empty_value",
+                likelyDialogShown: KeychainPromptLogger.isLikelyDialogOutcome(elapsedMs: elapsedMs)
+            )
             store(.notFound, for: key, ttl: Self.notFoundTTL)
             return nil
         }
+        promptLogger.endPrompt(
+            promptToken,
+            outcome: "success",
+            likelyDialogShown: KeychainPromptLogger.isLikelyDialogOutcome(elapsedMs: elapsedMs)
+        )
         store(.value(value), for: key, ttl: Self.valueTTL)
         return value
     }
 
-    func invalidate(service: String) {
-        state.withLock { entries in
-            entries = entries.filter { $0.key.service != service }
+    func invalidate(
+        service: String,
+        context: KeychainAccessContext = .unspecified
+    ) {
+        let now = Date()
+        state.withLock { store in
+            store.entries = store.entries.filter { $0.key.service != service }
+            store.invalidations[service] = InvalidationRecord(
+                at: now,
+                caller: context.caller,
+                reason: context.reason
+            )
         }
     }
 
-    private func cachedOutcome(for key: CacheKey) -> CachedOutcome? {
+    private func lookupCache(for key: CacheKey) -> CacheLookupResult {
         let now = Date()
-        return state.withLock { entries in
-            entries = entries.filter { $0.value.expiresAt > now }
-            return entries[key]?.outcome
+        return state.withLock { store in
+            if let entry = store.entries[key] {
+                if entry.expiresAt > now {
+                    return .hit(entry.outcome)
+                }
+                let age = max(0, Int(now.timeIntervalSince(entry.storedAt).rounded()))
+                store.entries.removeValue(forKey: key)
+                return .miss(reason: "expired(prev=\(entry.outcome.label), age=\(age)s)")
+            }
+            if let invalidation = store.invalidations[key.service] {
+                let age = max(0, Int(now.timeIntervalSince(invalidation.at).rounded()))
+                return .miss(
+                    reason: "invalidated(by=\(invalidation.caller), age=\(age)s, detail=\(invalidation.reason))"
+                )
+            }
+            return .miss(reason: "cold_miss")
         }
     }
 
     private func store(_ outcome: CachedOutcome, for key: CacheKey, ttl: TimeInterval) {
-        let expiry = Date().addingTimeInterval(ttl)
-        state.withLock { entries in
-            entries[key] = Entry(outcome: outcome, expiresAt: expiry)
+        let now = Date()
+        let expiry = now.addingTimeInterval(ttl)
+        state.withLock { store in
+            store.entries[key] = Entry(
+                outcome: outcome,
+                storedAt: now,
+                expiresAt: expiry
+            )
+            store.invalidations.removeValue(forKey: key.service)
         }
     }
 
@@ -404,7 +516,7 @@ final class SystemKeychainCache: @unchecked Sendable {
     private enum SilentLookupResult {
         case found(String)
         case notFound
-        case needsInteractive
+        case needsInteractive(OSStatus)
     }
 
     private func silentKeychainLookup(
@@ -437,7 +549,7 @@ final class SystemKeychainCache: @unchecked Sendable {
         if status == errSecItemNotFound {
             return .notFound
         }
-        return .needsInteractive
+        return .needsInteractive(status)
     }
 }
 
@@ -446,34 +558,108 @@ protocol KeychainAccessing: Sendable {
     func writeGenericPassword(service: String, value: String) throws
     func readGenericPasswordForCurrentUser(service: String) throws -> String?
     func writeGenericPasswordForCurrentUser(service: String, value: String) throws
+
+    func readGenericPassword(
+        service: String,
+        context: KeychainAccessContext
+    ) throws -> String?
+    func writeGenericPassword(
+        service: String,
+        value: String,
+        context: KeychainAccessContext
+    ) throws
+    func readGenericPasswordForCurrentUser(
+        service: String,
+        context: KeychainAccessContext
+    ) throws -> String?
+    func writeGenericPasswordForCurrentUser(
+        service: String,
+        value: String,
+        context: KeychainAccessContext
+    ) throws
+}
+
+extension KeychainAccessing {
+    func readGenericPassword(
+        service: String,
+        context: KeychainAccessContext
+    ) throws -> String? {
+        try readGenericPassword(service: service)
+    }
+
+    func writeGenericPassword(
+        service: String,
+        value: String,
+        context: KeychainAccessContext
+    ) throws {
+        try writeGenericPassword(service: service, value: value)
+    }
+
+    func readGenericPasswordForCurrentUser(
+        service: String,
+        context: KeychainAccessContext
+    ) throws -> String? {
+        try readGenericPasswordForCurrentUser(service: service)
+    }
+
+    func writeGenericPasswordForCurrentUser(
+        service: String,
+        value: String,
+        context: KeychainAccessContext
+    ) throws {
+        try writeGenericPasswordForCurrentUser(service: service, value: value)
+    }
 }
 
 struct SecurityKeychainAccessor: KeychainAccessing {
     private static let itemNotFoundExitCode: Int32 = 44
     let processRunner: ProcessRunning
+    let promptLogger: KeychainPromptLogger
 
-    init(processRunner: ProcessRunning = SystemProcessRunner()) {
+    init(
+        processRunner: ProcessRunning = SystemProcessRunner(),
+        promptLogger: KeychainPromptLogger = .shared
+    ) {
         self.processRunner = processRunner
+        self.promptLogger = promptLogger
     }
 
     func readGenericPassword(service: String) throws -> String? {
+        try readGenericPassword(service: service, context: .unspecified)
+    }
+
+    func readGenericPassword(
+        service: String,
+        context: KeychainAccessContext
+    ) throws -> String? {
         if processRunner is SystemProcessRunner {
             return try SystemKeychainCache.shared.read(
                 service: service,
                 account: nil,
-                processRunner: processRunner
+                processRunner: processRunner,
+                context: context,
+                promptLogger: promptLogger
             )
         }
         return try readPassword(["find-generic-password", "-s", service, "-w"])
     }
 
     func readGenericPasswordForCurrentUser(service: String) throws -> String? {
+        try readGenericPasswordForCurrentUser(service: service, context: .unspecified)
+    }
+
+    func readGenericPasswordForCurrentUser(
+        service: String,
+        context: KeychainAccessContext
+    ) throws -> String? {
         let account = currentUserAccount()
         if processRunner is SystemProcessRunner {
             return try SystemKeychainCache.shared.read(
                 service: service,
                 account: account,
-                processRunner: processRunner
+                processRunner: processRunner,
+                context: context,
+                promptLogger: promptLogger
             )
         }
         return try readPassword([
@@ -485,22 +671,53 @@ struct SecurityKeychainAccessor: KeychainAccessing {
     }
 
     func writeGenericPassword(service: String, value: String) throws {
-        try writePassword(["add-generic-password", "-U", "-s", service, "-w", value])
+        try writeGenericPassword(service: service, value: value, context: .unspecified)
+    }
+
+    func writeGenericPassword(
+        service: String,
+        value: String,
+        context: KeychainAccessContext
+    ) throws {
+        try writePassword(
+            ["add-generic-password", "-U", "-s", service, "-w", value],
+            service: service,
+            account: nil,
+            context: context
+        )
         if processRunner is SystemProcessRunner {
-            SystemKeychainCache.shared.invalidate(service: service)
+            SystemKeychainCache.shared.invalidate(service: service, context: context)
         }
     }
 
     func writeGenericPasswordForCurrentUser(service: String, value: String) throws {
-        try writePassword([
-            "add-generic-password",
-            "-U",
-            "-a", currentUserAccount(),
-            "-s", service,
-            "-w", value
-        ])
+        try writeGenericPasswordForCurrentUser(
+            service: service,
+            value: value,
+            context: .unspecified
+        )
+    }
+
+    func writeGenericPasswordForCurrentUser(
+        service: String,
+        value: String,
+        context: KeychainAccessContext
+    ) throws {
+        let account = currentUserAccount()
+        try writePassword(
+            [
+                "add-generic-password",
+                "-U",
+                "-a", account,
+                "-s", service,
+                "-w", value
+            ],
+            service: service,
+            account: account,
+            context: context
+        )
         if processRunner is SystemProcessRunner {
-            SystemKeychainCache.shared.invalidate(service: service)
+            SystemKeychainCache.shared.invalidate(service: service, context: context)
         }
     }
 
@@ -519,13 +736,58 @@ struct SecurityKeychainAccessor: KeychainAccessing {
         return value.isEmpty ? nil : value
     }
 
-    private func writePassword(_ arguments: [String]) throws {
-        let result = try processRunner.run(
-            executable: "/usr/bin/security",
-            arguments: arguments,
-            environment: [:],
-            timeout: 30
-        )
+    private func writePassword(
+        _ arguments: [String],
+        service: String,
+        account: String?,
+        context: KeychainAccessContext
+    ) throws {
+        let promptToken: KeychainPromptLogger.PromptToken?
+        if processRunner is SystemProcessRunner {
+            promptToken = promptLogger.beginPrompt(
+                context: context,
+                method: "/usr/bin/security add-generic-password -U",
+                service: service,
+                account: account,
+                cacheReason: "write_bypass",
+                silentCheck: "skipped(write)"
+            )
+        } else {
+            promptToken = nil
+        }
+
+        let result: ProcessResult
+        do {
+            result = try processRunner.run(
+                executable: "/usr/bin/security",
+                arguments: arguments,
+                environment: [:],
+                timeout: 30
+            )
+        } catch {
+            if let promptToken {
+                let elapsedMs = max(0, Int((Date().timeIntervalSince(promptToken.startedAt) * 1_000).rounded()))
+                promptLogger.endPrompt(
+                    promptToken,
+                    outcome: "error(\(error.localizedDescription))",
+                    likelyDialogShown: KeychainPromptLogger.isLikelyDialogOutcome(elapsedMs: elapsedMs)
+                )
+            }
+            throw error
+        }
+
+        if let promptToken {
+            let elapsedMs = max(0, Int((Date().timeIntervalSince(promptToken.startedAt) * 1_000).rounded()))
+            promptLogger.endPrompt(
+                promptToken,
+                outcome: result.succeeded ? "success" : "failed(exit=\(result.exitCode))",
+                likelyDialogShown: KeychainPromptLogger.isLikelyDialogOutcome(
+                    elapsedMs: elapsedMs,
+                    exitCode: result.succeeded ? nil : result.exitCode
+                )
+            )
+        }
+
         guard result.succeeded else {
             throw KeychainError.writeFailed
         }

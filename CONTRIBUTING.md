@@ -7,8 +7,8 @@ Thanks for helping make AI Usage better.
 - Keep the app focused on lightweight, read-only quota visibility for
   supported coding agents.
 - Prefer native macOS APIs and semantic system colors.
-- Avoid telemetry, background log scanning, local servers, and persistent
-  usage history.
+- Avoid telemetry and background log scanning. Keep persistent quota history
+  within the optional, self-hosted cloud sync service.
 - Never include credentials, tokens, or real authentication fixtures.
 
 For a larger change, open an issue first so the scope can be agreed before
